@@ -1,0 +1,23 @@
+[package]
+name = "hub-auth"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+hub-core = { path = "../hub-core" }
+hub-store = { path = "../hub-store" }
+serde.workspace = true
+thiserror.workspace = true
+argon2.workspace = true
+rand.workspace = true
+sha2.workspace = true
+subtle.workspace = true
+hex.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

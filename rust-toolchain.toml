@@ -1,0 +1,6 @@
+[toolchain]
+# Konkreter Compiler-Pin statt floating "stable"/"nightly" (proj-reproducible-deps).
+# rustup-basierte Umgebungen/CI laden genau diese Toolchain samt rustfmt + clippy.
+channel = "1.100.1"
+profile = "minimal"
+components = ["rustfmt", "clippy"]

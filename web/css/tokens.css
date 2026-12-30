@@ -1,0 +1,99 @@
+/* Eule design tokens — dark, calm, high-contrast (WCAG AA) */
+:root {
+  color-scheme: dark;
+
+  /* Canvas & surfaces */
+  --bg: #080b10;
+  --bg-elevated: #0c1119;
+  --surface-1: #10161f;
+  --surface-2: #161e2a;
+  --surface-3: #1d2837;
+  --surface-hover: #1a2432;
+  --surface-input: #0d131c;
+  --surface-overlay: rgba(8, 11, 16, 0.78);
+
+  /* Borders */
+  --border: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(255, 255, 255, 0.14);
+  --border-accent: rgba(156, 200, 255, 0.38);
+  --border-danger: rgba(255, 123, 123, 0.4);
+
+  /* Text */
+  --text: #eef1f5;
+  --text-soft: #c6ced9;
+  --muted: #8b93a1;
+  --faint: #657081;
+  --text-on-accent: #06111f;
+
+  /* Brand & semantic */
+  --accent: #9cc8ff;
+  --accent-fill: #5b9cf0;
+  --accent-fill-hover: #74adf5;
+  --accent-fill-active: #4a8ae0;
+  --accent-soft: rgba(91, 156, 240, 0.14);
+  --accent-softer: rgba(91, 156, 240, 0.08);
+  --accent-glow: rgba(91, 156, 240, 0.28);
+
+  --motion: #ffb454;
+  --motion-soft: rgba(255, 180, 84, 0.14);
+  --success: #7dd3a8;
+  --success-soft: rgba(125, 211, 168, 0.14);
+  --danger: #ff7b7b;
+  --danger-fill: #e05a5a;
+  --danger-fill-hover: #ef6d6d;
+  --danger-soft: rgba(255, 123, 123, 0.14);
+  --warning: #ffb454;
+  --warning-soft: rgba(255, 180, 84, 0.12);
+
+  /* Radii */
+  --radius-xs: 6px;
+  --radius-sm: 8px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --radius-xl: 20px;
+  --radius-pill: 999px;
+
+  /* Spacing (8px grid) */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+  --space-7: 48px;
+
+  /* Layout */
+  --sidebar-w: 224px;
+  --sidebar-w-collapsed: 72px;
+  --topbar-h: 60px;
+  --bottomnav-h: 64px;
+  --content-max: 1440px;
+
+  /* Typography */
+  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: ui-monospace, "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace;
+  --text-xs: 0.75rem;
+  --text-sm: 0.8125rem;
+  --text-md: 0.9375rem;
+  --text-lg: 1.0625rem;
+  --text-xl: 1.375rem;
+  --text-2xl: 1.75rem;
+
+  /* Shadows */
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --shadow-md: 0 8px 24px rgba(0, 0, 0, 0.35);
+  --shadow-lg: 0 24px 60px rgba(0, 0, 0, 0.55);
+  --shadow-glow: 0 0 0 1px rgba(91, 156, 240, 0.35), 0 8px 28px rgba(91, 156, 240, 0.18);
+
+  /* Motion */
+  --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+  --transition-fast: 140ms var(--ease);
+  --transition: 200ms var(--ease);
+
+  /* Layers */
+  --z-topbar: 30;
+  --z-sidebar: 40;
+  --z-bottomnav: 40;
+  --z-dialog: 100;
+  --z-toast: 120;
+}

@@ -1,0 +1,39 @@
+# CI-Gates für camera-hub (Forgejo Actions).
+# Die Kommandos entsprechen den lokalen Gates in AGENTS.md (globaler Build-Lock,
+# max. 2 Jobs). Keine Secrets, keine netzabhängigen Tests.
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_BUILD_JOBS: "2"
+
+jobs:
+  rust:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rust-Toolchain 1.100.1 installieren (Pin aus rust-toolchain.toml)
+        run: |
+          rustup toolchain install 1.100.1 --profile minimal --component rustfmt --component clippy
+          rustc --version
+          cargo --version
+
+      - name: Formatierung prüfen
+        run: cargo fmt --all --check
+
+      - name: Datei- und Funktionsbudget prüfen
+        run: python3 scripts/check-size-budget.py
+
+      - name: Clippy (Warnungen sind Fehler)
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      - name: Tests
+        run: cargo test --workspace --locked

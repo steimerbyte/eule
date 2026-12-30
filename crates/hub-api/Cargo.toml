@@ -1,0 +1,40 @@
+[package]
+name = "hub-api"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+axum.workspace = true
+bytes.workspace = true
+chrono.workspace = true
+chrono-tz.workspace = true
+flate2.workspace = true
+futures-util.workspace = true
+http-body-util.workspace = true
+hub-auth = { path = "../hub-auth" }
+hub-capture = { path = "../hub-capture" }
+hub-core = { path = "../hub-core" }
+hub-integrations = { path = "../hub-integrations" }
+hub-media = { path = "../hub-media" }
+hub-motion = { path = "../hub-motion" }
+hub-store = { path = "../hub-store" }
+mime_guess.workspace = true
+percent-encoding.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+shlex.workspace = true
+tar.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+tower.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+http-body-util.workspace = true
+tempfile.workspace = true

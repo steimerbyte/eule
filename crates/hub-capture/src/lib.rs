@@ -1,0 +1,21 @@
+//! V4L2 camera discovery, ustreamer supervision, network snapshots and MJPEG proxying.
+//!
+//! [`CaptureManager`] reconciles one ustreamer child process per enabled local
+//! camera on loopback, captures snapshots from network cameras via ffmpeg or
+//! HTTP, applies rotation/resize/drawtext overlays for display snapshots and
+//! reframes MJPEG streams to a stable `--frame` multipart boundary.
+
+#![forbid(unsafe_code)]
+
+mod error;
+mod ffmpeg;
+mod framing;
+mod manager;
+mod network;
+mod state;
+mod types;
+mod ustreamer;
+
+pub use error::CaptureError;
+pub use manager::CaptureManager;
+pub use types::{CAPTURE_CONTENT_TYPE, CaptureConfig, MjpegStream, MotionStateUpdate, TestResult};

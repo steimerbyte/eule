@@ -1,0 +1,26 @@
+# Cargo build artifacts
+/target/
+**/target/
+
+# Runtime data, media, backups and secrets (never commit)
+/data/
+/media/
+/backups/
+/setup-token
+/config/secrets/
+.env
+.env.*
+*.sqlite*
+*.db
+*.db-shm
+*.db-wal
+
+# Release artifacts
+/releases/
+/dist/
+*.tar.gz
+*.tar.zst
+
+# Test temp
+/test-temp/
+*.tmp

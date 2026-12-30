@@ -1,0 +1,260 @@
+//! Authentication resolution, CSRF enforcement, request timeouts and
+//! security headers applied to every HTTP request.
+
+use std::time::Duration;
+
+use axum::extract::{Request, State};
+use axum::http::{HeaderMap, Method, StatusCode, header};
+use axum::middleware::Next;
+use axum::response::{IntoResponse, Response};
+use hub_auth::AuthContext;
+
+use crate::error::ApiError;
+use crate::extract::RequestAuth;
+use crate::state::AppState;
+
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
+const CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; font-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'";
+
+/// Middleware entry point: resolves auth, enforces setup/CSRF gates, applies a
+/// request timeout to bounded API calls and adds security headers.
+pub async fn auth_middleware(
+    State(state): State<AppState>,
+    mut request: Request,
+    next: Next,
+) -> Response {
+    let path = request.uri().path().to_owned();
+    let method = request.method().clone();
+    let auth = match resolve_auth(&state, request.headers()).await {
+        Ok(auth) => auth,
+        Err(error) => return with_security_headers(error.into_response()),
+    };
+    if let Err(error) = check_gates(&auth, &method, &path, request.headers()) {
+        return with_security_headers(error.into_response());
+    }
+    request.extensions_mut().insert(auth);
+    let response = if should_timeout(&path, &method) {
+        match tokio::time::timeout(REQUEST_TIMEOUT, next.run(request)).await {
+            Ok(response) => response,
+            Err(_) => ApiError::gateway_timeout("request timed out").into_response(),
+        }
+    } else {
+        next.run(request).await
+    };
+    with_security_headers(response)
+}
+
+async fn resolve_auth(state: &AppState, headers: &HeaderMap) -> Result<RequestAuth, ApiError> {
+    let auth_enabled = state.auth.is_auth_enabled()?;
+    let setup_required = state.auth.setup_status()?.setup_required;
+    if !auth_enabled {
+        return Ok(RequestAuth {
+            context: None,
+            auth_enabled: false,
+            setup_required,
+            session_token: None,
+        });
+    }
+    if let Some(context) = resolve_api_key_header(state, headers)? {
+        return Ok(RequestAuth {
+            context: Some(context),
+            auth_enabled,
+            setup_required,
+            session_token: None,
+        });
+    }
+    let session_token = session_cookie(headers);
+    let context = match &session_token {
+        Some(token) => state.auth.resolve_session(token)?,
+        None => None,
+    };
+    let session_token = if context.is_some() {
+        session_token
+    } else {
+        None
+    };
+    Ok(RequestAuth {
+        context,
+        auth_enabled,
+        setup_required,
+        session_token,
+    })
+}
+
+fn resolve_api_key_header(
+    state: &AppState,
+    headers: &HeaderMap,
+) -> Result<Option<AuthContext>, ApiError> {
+    if let Some(value) = headers.get(header::AUTHORIZATION) {
+        let text = value
+            .to_str()
+            .map_err(|_| ApiError::unauthorized("invalid api key"))?;
+        let token = text
+            .trim()
+            .strip_prefix("Bearer ")
+            .or_else(|| text.trim().strip_prefix("bearer "))
+            .map(str::trim)
+            .filter(|token| !token.is_empty())
+            .ok_or_else(|| ApiError::unauthorized("invalid api key"))?;
+        return resolve_key(state, token).map(Some);
+    }
+    if let Some(value) = headers.get("x-api-key") {
+        let token = value
+            .to_str()
+            .map_err(|_| ApiError::unauthorized("invalid api key"))?
+            .trim();
+        if token.is_empty() {
+            return Err(ApiError::unauthorized("invalid api key"));
+        }
+        return resolve_key(state, token).map(Some);
+    }
+    Ok(None)
+}
+
+fn resolve_key(state: &AppState, token: &str) -> Result<AuthContext, ApiError> {
+    state
+        .auth
+        .resolve_api_key(token)?
+        .ok_or_else(|| ApiError::unauthorized("invalid api key"))
+}
+
+fn session_cookie(headers: &HeaderMap) -> Option<String> {
+    let name = hub_auth::SESSION_COOKIE_NAME;
+    for value in headers.get_all(header::COOKIE) {
+        let Ok(text) = value.to_str() else {
+            continue;
+        };
+        for part in text.split(';') {
+            let (key, val) = part.split_once('=').unwrap_or((part, ""));
+            if key.trim() == name {
+                let trimmed = val.trim();
+                if !trimmed.is_empty() {
+                    return Some(trimmed.to_owned());
+                }
+            }
+        }
+    }
+    None
+}
+
+fn check_gates(
+    auth: &RequestAuth,
+    method: &Method,
+    path: &str,
+    headers: &HeaderMap,
+) -> Result<(), ApiError> {
+    if path.starts_with("/api/") && auth.setup_required && !setup_allows(method, path) {
+        return Err(ApiError::unauthorized("setup required"));
+    }
+    if requires_csrf_check(auth, method, path) {
+        verify_csrf(auth, headers)?;
+    }
+    Ok(())
+}
+
+fn setup_allows(method: &Method, path: &str) -> bool {
+    if method == Method::GET
+        && matches!(
+            path,
+            "/api/v1/health"
+                | "/api/v1/manifest"
+                | "/api/v1/openapi.json"
+                | "/api/v1/setup/status"
+                | "/api/v1/me"
+        )
+    {
+        return true;
+    }
+    method == Method::POST && matches!(path, "/api/v1/setup" | "/api/v1/auth/login")
+}
+
+fn requires_csrf_check(auth: &RequestAuth, method: &Method, path: &str) -> bool {
+    if !auth.auth_enabled || !auth.is_session() {
+        return false;
+    }
+    if !matches!(
+        *method,
+        Method::POST | Method::PUT | Method::PATCH | Method::DELETE
+    ) {
+        return false;
+    }
+    !matches!(path, "/api/v1/setup" | "/api/v1/auth/login")
+}
+
+fn verify_csrf(auth: &RequestAuth, headers: &HeaderMap) -> Result<(), ApiError> {
+    let expected = auth
+        .context
+        .as_ref()
+        .and_then(|context| context.csrf_token.as_deref());
+    let supplied = headers
+        .get("x-csrf-token")
+        .and_then(|value| value.to_str().ok())
+        .map(str::trim);
+    match (expected, supplied) {
+        (Some(expected), Some(supplied))
+            if !expected.is_empty()
+                && constant_time_eq(expected.as_bytes(), supplied.as_bytes()) =>
+        {
+            Ok(())
+        }
+        _ => Err(ApiError::forbidden("invalid csrf token")),
+    }
+}
+
+fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
+    if left.len() != right.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (l, r) in left.iter().zip(right.iter()) {
+        diff |= l ^ r;
+    }
+    diff == 0
+}
+
+fn should_timeout(path: &str, method: &Method) -> bool {
+    if *method == Method::GET && path.ends_with("/stream.mjpg") {
+        return false;
+    }
+    if !path.starts_with("/api/") {
+        return false;
+    }
+    !(path == "/api/v1/media/file"
+        || path.starts_with("/api/v1/media/timelapse/")
+        || path.ends_with("/media/zip")
+        || path.ends_with("/media/timelapse"))
+}
+
+fn with_security_headers(mut response: Response) -> Response {
+    let headers = response.headers_mut();
+    headers
+        .entry(header::X_CONTENT_TYPE_OPTIONS)
+        .or_insert_with(|| header::HeaderValue::from_static("nosniff"));
+    headers
+        .entry(header::REFERRER_POLICY)
+        .or_insert_with(|| header::HeaderValue::from_static("strict-origin-when-cross-origin"));
+    headers
+        .entry(header::X_FRAME_OPTIONS)
+        .or_insert_with(|| header::HeaderValue::from_static("DENY"));
+    headers
+        .entry(header::CONTENT_SECURITY_POLICY)
+        .or_insert_with(|| header::HeaderValue::from_static(CSP));
+    headers
+        .entry(header::HeaderName::from_static("permissions-policy"))
+        .or_insert_with(|| {
+            header::HeaderValue::from_static("camera=(), microphone=(), geolocation=()")
+        });
+    response
+}
+
+/// Ensures a response carries JSON content type (used by small handlers).
+pub fn json_response(status: StatusCode, value: serde_json::Value) -> Response {
+    let body = value.to_string();
+    let mut response = Response::new(axum::body::Body::from(body));
+    *response.status_mut() = status;
+    response.headers_mut().insert(
+        header::CONTENT_TYPE,
+        header::HeaderValue::from_static("application/json; charset=utf-8"),
+    );
+    response
+}

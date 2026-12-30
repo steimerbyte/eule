@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#0d1b33">
+  <meta name="description" content="Eule – selbstgehostete Kameraüberwachung mit Weitblick: Live-Ansicht, Bewegungserkennung, Medienarchiv und Automationen.">
+  <title>Eule</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/assets/eule-192.png">
+  <link rel="stylesheet" href="/css/tokens.css">
+  <link rel="stylesheet" href="/css/base.css">
+  <link rel="stylesheet" href="/css/layout.css">
+  <link rel="stylesheet" href="/css/components.css">
+  <link rel="stylesheet" href="/css/pages.css">
+</head>
+<body>
+  <a class="skip-link" href="#main-content">Zum Inhalt springen</a>
+  <div id="app" class="app-root" data-state="loading">
+    <div class="boot-screen" role="status" aria-live="polite">
+      <div class="brand-mark" aria-hidden="true">
+        <img src="/assets/eule-logo.svg" alt="" width="52" height="52">
+      </div>
+      <div class="flex"><span class="spinner" aria-hidden="true"></span><span>Eule wird geladen …</span></div>
+    </div>
+  </div>
+  <div id="toast-region" class="toast-region" role="status" aria-live="polite" aria-atomic="false"></div>
+  <noscript>
+    <div style="position:fixed;inset:0;background:#081426;color:#eef1f5;display:grid;place-items:center;padding:24px;text-align:center;z-index:999">
+      Eule benötigt JavaScript. Bitte aktiviere JavaScript in deinem Browser.
+    </div>
+  </noscript>
+  <script type="module" src="/js/main.js"></script>
+</body>
+</html>

@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <defs>
+    <linearGradient id="ze-tile" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#123b66"/>
+      <stop offset="0.5" stop-color="#0d1b33"/>
+      <stop offset="1" stop-color="#081426"/>
+    </linearGradient>
+    <linearGradient id="ze-plumage" x1="0.2" y1="0" x2="0.8" y2="1">
+      <stop offset="0" stop-color="#172c4a"/>
+      <stop offset="1" stop-color="#123b66"/>
+    </linearGradient>
+    <radialGradient id="ze-iris" cx="0.4" cy="0.35" r="0.75">
+      <stop offset="0" stop-color="#d6ecff"/>
+      <stop offset="0.45" stop-color="#9cc8ff"/>
+      <stop offset="1" stop-color="#2b6cb0"/>
+    </radialGradient>
+  </defs>
+
+  <rect x="2" y="2" width="124" height="124" rx="30" fill="url(#ze-tile)"/>
+  <rect x="4" y="4" width="120" height="120" rx="28" fill="none" stroke="#2b6cb0" stroke-width="2.5"/>
+
+  <path d="M31 45 25 16 51 29Z" fill="#172c4a" stroke="#9cc8ff" stroke-width="3" stroke-linejoin="round"/>
+  <path d="M97 45 103 16 77 29Z" fill="#172c4a" stroke="#9cc8ff" stroke-width="3" stroke-linejoin="round"/>
+  <path d="M33 37 30 23 42 29Z" fill="#2b6cb0"/>
+  <path d="M95 37 98 23 86 29Z" fill="#2b6cb0"/>
+
+  <path d="M64 27C86 27 103 43 103 63 103 82 95 98 81 107 75 111 70 113 64 113 58 113 53 111 47 107 33 98 25 82 25 63 25 43 42 27 64 27Z" fill="url(#ze-plumage)" stroke="#2b6cb0" stroke-width="3" stroke-linejoin="round"/>
+  <path d="M50 31 64 42 78 31" fill="none" stroke="#9cc8ff" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" opacity="0.85"/>
+
+  <circle cx="46" cy="61" r="18.5" fill="#081426" stroke="#2b6cb0" stroke-width="3"/>
+  <circle cx="82" cy="61" r="18.5" fill="#081426" stroke="#2b6cb0" stroke-width="3"/>
+  <circle cx="46" cy="61" r="12.5" fill="url(#ze-iris)"/>
+  <circle cx="82" cy="61" r="12.5" fill="url(#ze-iris)"/>
+  <circle cx="46" cy="61" r="5.5" fill="#081426"/>
+  <circle cx="82" cy="61" r="5.5" fill="#081426"/>
+  <circle cx="43.6" cy="58.6" r="2" fill="#9cc8ff"/>
+  <circle cx="79.6" cy="58.6" r="2" fill="#9cc8ff"/>
+
+  <path d="M64 69 71 78 64 91 57 78Z" fill="#2b6cb0" stroke="#9cc8ff" stroke-width="2.5" stroke-linejoin="round"/>
+
+  <path d="M30 78c2 10 8 18 17 22" fill="none" stroke="#2b6cb0" stroke-width="3" stroke-linecap="round"/>
+  <path d="M98 78c-2 10-8 18-17 22" fill="none" stroke="#2b6cb0" stroke-width="3" stroke-linecap="round"/>
+  <path d="M48 97 64 105 80 97" fill="none" stroke="#2b6cb0" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M55 106.5 64 111 73 106.5" fill="none" stroke="#9cc8ff" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" opacity="0.6"/>
+</svg>

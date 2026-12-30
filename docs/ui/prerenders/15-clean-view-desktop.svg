@@ -1,0 +1,68 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 900" width="1440" height="900" font-family="'Noto Sans','DejaVu Sans','Liberation Sans',Arial,sans-serif" role="img">
+<defs>
+  <radialGradient id="bgGlowA" cx="88%" cy="-8%" r="72%">
+    <stop offset="0%" stop-color="#5b9cf0" stop-opacity="0.13"/>
+    <stop offset="62%" stop-color="#5b9cf0" stop-opacity="0"/>
+  </radialGradient>
+  <radialGradient id="bgGlowB" cx="-12%" cy="104%" r="62%">
+    <stop offset="0%" stop-color="#9cc8ff" stop-opacity="0.06"/>
+    <stop offset="60%" stop-color="#9cc8ff" stop-opacity="0"/>
+  </radialGradient>
+  <linearGradient id="sidebarGrad" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0%" stop-color="#161e2a" stop-opacity="0.94"/>
+    <stop offset="100%" stop-color="#0d121a" stop-opacity="0.96"/>
+  </linearGradient>
+  <linearGradient id="brandGrad" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0%" stop-color="#2a4f82"/><stop offset="55%" stop-color="#172c4a"/><stop offset="100%" stop-color="#101a2a"/>
+  </linearGradient>
+  <linearGradient id="cardGrad" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#ffffff" stop-opacity="0.028"/>
+    <stop offset="0.35" stop-color="#ffffff" stop-opacity="0"/>
+    <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+  </linearGradient>
+  <linearGradient id="primaryBtn" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#69a6f3"/><stop offset="1" stop-color="#5b9cf0"/>
+  </linearGradient>
+  <linearGradient id="dangerBtn" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#ee6b6b"/><stop offset="1" stop-color="#e05a5a"/>
+  </linearGradient>
+  <linearGradient id="navActive" x1="0" y1="0" x2="1" y2="0">
+    <stop offset="0" stop-color="#5b9cf0" stop-opacity="0.2"/><stop offset="1" stop-color="#5b9cf0" stop-opacity="0.06"/>
+  </linearGradient>
+  <linearGradient id="shadeTop" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#04060a" stop-opacity="0.78"/><stop offset="1" stop-color="#04060a" stop-opacity="0"/>
+  </linearGradient>
+  <linearGradient id="shadeBottom" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#04060a" stop-opacity="0"/><stop offset="1" stop-color="#04060a" stop-opacity="0.88"/>
+  </linearGradient>
+  <linearGradient id="tileOfflineGrad" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#151d2a"/><stop offset="1" stop-color="#05070a"/>
+  </linearGradient>
+  <radialGradient id="tileOfflineRadial" cx="50%" cy="45%" r="65%">
+    <stop offset="0" stop-color="#1d2837" stop-opacity="0.75"/><stop offset="75%" stop-color="#05070a" stop-opacity="0.95"/>
+  </radialGradient>
+  <linearGradient id="backdrop" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#030509" stop-opacity="0.78"/><stop offset="1" stop-color="#030509" stop-opacity="0.82"/>
+  </linearGradient>
+  <filter id="shadowMd" x="-30%" y="-30%" width="160%" height="170%">
+    <feGaussianBlur in="SourceAlpha" stdDeviation="12" result="blur"/>
+    <feOffset in="blur" dx="0" dy="10" result="off"/>
+    <feComponentTransfer in="off" result="sh"><feFuncA type="linear" slope="0.42"/></feComponentTransfer>
+    <feMerge><feMergeNode in="sh"/><feMergeNode in="SourceGraphic"/></feMerge>
+  </filter>
+  <filter id="shadowLg" x="-30%" y="-30%" width="160%" height="180%">
+    <feGaussianBlur in="SourceAlpha" stdDeviation="22" result="blur"/>
+    <feOffset in="blur" dx="0" dy="18" result="off"/>
+    <feComponentTransfer in="off" result="sh"><feFuncA type="linear" slope="0.55"/></feComponentTransfer>
+    <feMerge><feMergeNode in="sh"/><feMergeNode in="SourceGraphic"/></feMerge>
+  </filter>
+  <filter id="shadowSm" x="-30%" y="-30%" width="160%" height="170%">
+    <feGaussianBlur in="SourceAlpha" stdDeviation="4" result="blur"/>
+    <feOffset in="blur" dx="0" dy="3" result="off"/>
+    <feComponentTransfer in="off" result="sh"><feFuncA type="linear" slope="0.35"/></feComponentTransfer>
+    <feMerge><feMergeNode in="sh"/><feMergeNode in="SourceGraphic"/></feMerge>
+  </filter>
+  ' + OWL_DEFS + '
+<clipPath id="cleanClip"><rect x="0" y="45" width="1440" height="810"/></clipPath></defs>
+<rect x="0.0" y="0.0" width="1440.0" height="900.0" fill="#000000"/><g clip-path="url(#cleanClip)"><rect x="0.0" y="45.0" width="206.2" height="810.0" fill="#ff0000"/><rect x="205.7" y="45.0" width="206.2" height="810.0" fill="#00d000"/><rect x="411.4" y="45.0" width="206.2" height="810.0" fill="#ffe000"/><rect x="617.1" y="45.0" width="206.2" height="810.0" fill="#003cff"/><rect x="822.9" y="45.0" width="206.2" height="810.0" fill="#ff00e0"/><rect x="1028.6" y="45.0" width="206.2" height="810.0" fill="#00e0e0"/><rect x="1234.3" y="45.0" width="206.2" height="810.0" fill="#ffffff"/><path d="M 115.2 223.2 L 1324.8 676.8" stroke="#00d8c8" stroke-width="28.4" opacity="0.9"/><rect x="633.6" y="466.2" width="17.8" height="17.8" fill="none" stroke="#00d8c8" stroke-width="1.2"/><rect x="676.8" y="417.6" width="17.8" height="17.8" fill="none" stroke="#00d8c8" stroke-width="1.2"/><rect x="705.6" y="490.5" width="17.8" height="17.8" fill="none" stroke="#00d8c8" stroke-width="1.2"/><rect x="748.8" y="441.9" width="17.8" height="17.8" fill="none" stroke="#00d8c8" stroke-width="1.2"/><rect x="792.0" y="514.8" width="17.8" height="17.8" fill="none" stroke="#00d8c8" stroke-width="1.2"/><rect x="835.2" y="474.3" width="17.8" height="17.8" fill="none" stroke="#00d8c8" stroke-width="1.2"/><rect x="619.2" y="514.8" width="17.8" height="17.8" fill="none" stroke="#00d8c8" stroke-width="1.2"/><text x="14.4" y="105.8" font-size="24.3" fill="#e8e8e8" font-weight="700" font-family="'DejaVu Sans Mono','Liberation Mono',monospace">00:00:00.000</text></g><linearGradient id="cleanVig" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#000" stop-opacity="0.22"/><stop offset="0.3" stop-color="#000" stop-opacity="0"/><stop offset="0.75" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity="0.3"/></linearGradient><rect x="0.0" y="45.0" width="1440.0" height="810.0" fill="url(#cleanVig)"/><g filter="url(#shadowMd)"><rect x="1180.0" y="14.0" width="246.0" height="52.0" fill="rgba(8,11,16,0.78)" rx="26" stroke="rgba(156,200,255,0.28)" stroke-width="1"/></g><g transform="translate(1193.0,31.0) scale(0.7500)" fill="none" stroke="#c6ced9" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/></g><text x="1223.0" y="45.5" font-size="14" fill="#9cc8ff" font-weight="650">150 %</text><g transform="translate(1279.0,31.0) scale(0.7500)" fill="none" stroke="#c6ced9" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></g><line x1="1310.0" y1="26.0" x2="1310.0" y2="54.0" stroke="#ffffff14" stroke-width="1" /><rect x="1320.0" y="20.0" width="100.0" height="40.0" fill="rgba(91,156,240,0.16)" rx="20" stroke="rgba(156,200,255,0.38)" stroke-width="1"/><g transform="translate(1332.0,31.0) scale(0.7500)" fill="none" stroke="#9cc8ff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18M6 6l12 12"/></g><text x="1356.0" y="45.0" font-size="13" fill="#9cc8ff" font-weight="600">Beenden</text><rect x="383.8" y="850.0" width="672.3" height="34.0" fill="rgba(8,11,16,0.66)" rx="17" stroke="#ffffff14" stroke-width="1"/><text x="720.0" y="871.5" font-size="12" fill="#c6ced9" font-weight="450" text-anchor="middle">Ziehen zum Verschieben · Mausrad oder Pinch zum Zoomen · Doppelklick/-tap 100 %/250 % · Esc/F beendet</text>
+</svg>

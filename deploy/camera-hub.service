@@ -1,0 +1,51 @@
+# systemd user unit template for camera-hub.
+# Install with deploy/deploy.sh stage (replaces __HUB_HOME__ with the remote
+# user's $HOME and adds a temporary 8081 bind drop-in) and promote with
+# deploy/deploy.sh cutover (removes the drop-in, binds 8080).
+
+[Unit]
+Description=Eule self-hosted camera hub
+Documentation=file://__HUB_HOME__/.local/share/camera-hub/current/README.md
+StartLimitBurst=5
+StartLimitIntervalSec=60
+
+[Service]
+Type=simple
+WorkingDirectory=__HUB_HOME__/.local/share/camera-hub
+ExecStart=__HUB_HOME__/.local/share/camera-hub/current/camera-hub serve
+Environment="CAMERA_HUB_BIND=0.0.0.0:8080"
+Environment="CAMERA_HUB_DATA_DIR=__HUB_HOME__/.local/share/camera-hub/data"
+Environment="CAMERA_HUB_WEB_DIR=__HUB_HOME__/.local/share/camera-hub/current/web"
+Environment="CAMERA_HUB_SETUP_TOKEN_PATH=__HUB_HOME__/.local/share/camera-hub/setup-token"
+Environment="CAMERA_HUB_USTREAMER_BIN=__HUB_HOME__/.local/bin/ustreamer"
+Environment="CAMERA_HUB_FFMPEG_BIN=/usr/bin/ffmpeg"
+Environment="RUST_LOG=info"
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=camera-hub
+
+Restart=on-failure
+RestartSec=3
+KillMode=control-group
+TimeoutStopSec=15
+
+# Hardening. Do NOT set PrivateDevices=true: the hub-managed ustreamer child
+# needs /dev/video0. ProtectSystem=strict only makes the filesystem read-only;
+# it does not block /dev access.
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+# Writable state: releases/current/data/setup-token all live under this base.
+# The optional config dir is ignored if it does not exist (leading '-').
+ReadWritePaths=__HUB_HOME__/.local/share/camera-hub
+ReadWritePaths=-__HUB_HOME__/.config/camera-hub
+
+TasksMax=64
+LimitNOFILE=1024
+MemoryHigh=512M
+MemoryMax=1G
+CPUQuota=200%
+Nice=5
+
+[Install]
+WantedBy=default.target

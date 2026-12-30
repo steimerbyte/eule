@@ -1,0 +1,83 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/hub-core",
+    "crates/hub-store",
+    "crates/hub-auth",
+    "crates/hub-capture",
+    "crates/hub-motion",
+    "crates/hub-media",
+    "crates/hub-integrations",
+    "crates/hub-api",
+    "crates/camera-hub",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+rust-version = "1.100"
+description = "Eule – Selbstgehostete Kameraüberwachung mit Weitblick"
+
+[workspace.dependencies]
+# Gemeinsame Basis-Abhängigkeiten (proj-workspace-deps).
+bytes = "1.12.2"
+chrono = { version = "0.4.46", default-features = false, features = ["clock", "std"] }
+chrono-tz = "0.10.4"
+futures-util = "0.3.34"
+jpeg-decoder = "0.3.2"
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider", "stream"] }
+rustls = { version = "0.23.49", default-features = false, features = ["ring", "std", "tls12"] }
+axum = "0.8"
+flate2 = "1"
+http-body-util = "0.1"
+mime_guess = "2"
+percent-encoding = "2.3"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+shlex = "2"
+tar = "0.4"
+thiserror = "2.0.27"
+tokio = { version = "1.55.0", features = ["fs", "io-util", "macros", "net", "process", "rt", "rt-multi-thread", "signal", "sync", "time"] }
+tokio-util = { version = "0.7", features = ["io"] }
+tower = { version = "0.5.3", features = ["util"] }
+tracing = "0.1.45"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+rusqlite = { version = "0.44.0", features = ["bundled"] }
+argon2 = "0.5.3"
+rand = "0.8.8"
+sha2 = "0.10.9"
+subtle = "2.6.1"
+hex = "0.4.3"
+tempfile = "3.27.0"
+
+[profile.dev]
+opt-level = 0
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+
+[workspace.lints.rust]
+# deny (nicht forbid), damit FFI-Crates eng begrenzte #[allow(unsafe_code, reason = "...")] setzen können;
+# reine Crates ergänzen #![forbid(unsafe_code)].
+unsafe_code = "deny"
+unsafe_op_in_unsafe_fn = "deny"
+unused_must_use = "deny"
+
+[workspace.lints.clippy]
+correctness = { level = "deny", priority = -1 }
+suspicious = { level = "deny", priority = -1 }
+await_holding_lock = "deny"
+await_holding_refcell_ref = "deny"
+dbg_macro = "deny"
+todo = "deny"
+unwrap_used = "deny"
+expect_used = "warn"
+undocumented_unsafe_blocks = "deny"
+print_stdout = "deny"
+print_stderr = "deny"
+too_many_arguments = "deny"
+allow_attributes_without_reason = "deny"
+# too_many_lines ist bewusst NICHT hier aktiviert: Das Datei-/Funktionsbudget wird
+# produktionsbezogen (ohne Testmodule) durch scripts/check-size-budget.py erzwungen.

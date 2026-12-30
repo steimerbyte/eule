@@ -1,0 +1,12 @@
+# Clippy-Konfiguration auf Workspace-Ebene (gilt für alle Members).
+# Schwellen und Test-Erlaubnisse entsprechen den rust-idiomatic-Owner-Regeln
+# (proj-file-size-budget, lint-allow-with-reason, lint-workspace-policy).
+# Produktionsbezogene Datei-/Funktionslängen erzwingt scripts/check-size-budget.py
+# (too_many_lines ist bewusst nicht in [workspace.lints] gesetzt).
+too-many-lines-threshold = 60
+too-many-arguments-threshold = 7
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true
+allow-dbg-in-tests = true
+allow-print-in-tests = true
