@@ -14,6 +14,7 @@ chrono.workspace = true
 chrono-tz.workspace = true
 futures-util.workspace = true
 hub-core = { path = "../hub-core" }
+rand.workspace = true
 reqwest.workspace = true
 rustls.workspace = true
 serde.workspace = true

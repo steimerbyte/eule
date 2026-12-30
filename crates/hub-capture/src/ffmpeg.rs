@@ -8,6 +8,8 @@ use std::time::Duration;
 use chrono::DateTime;
 use chrono_tz::Tz;
 use hub_core::CameraConfig;
+use rand::RngCore;
+use rand::rngs::OsRng;
 use tokio::io::AsyncWriteExt;
 use tokio::process::Command;
 
@@ -305,12 +307,7 @@ impl TempOverlay {
     }
 
     async fn write(&mut self, side: Side, text: &str) -> Result<String, CaptureError> {
-        let counter = OVERLAY_FILE_COUNTER.fetch_add(1, Ordering::Relaxed);
-        let path = std::env::temp_dir().join(format!(
-            "camera-hub-overlay-{}-{counter}.txt",
-            std::process::id()
-        ));
-        tokio::fs::write(&path, text).await?;
+        let path = create_overlay_file(text).await?;
         self.paths.push(path.clone());
         let rendered = path.to_string_lossy().into_owned();
         match side {
@@ -325,6 +322,60 @@ impl TempOverlay {
             let _ = tokio::fs::remove_file(path).await;
         }
     }
+}
+
+const OVERLAY_CREATE_ATTEMPTS: usize = 16;
+
+async fn create_overlay_file(text: &str) -> Result<PathBuf, CaptureError> {
+    let dir = std::env::temp_dir();
+    let pid = std::process::id();
+    let mut last_error = None;
+    for _ in 0..OVERLAY_CREATE_ATTEMPTS {
+        let counter = OVERLAY_FILE_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let nonce = OsRng.next_u64();
+        let path = dir.join(format!(
+            "camera-hub-overlay-{pid}-{counter}-{nonce:016x}.txt"
+        ));
+        match write_new_overlay_file(&path, text).await {
+            Ok(()) => return Ok(path),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                last_error = Some(error);
+            }
+            Err(error) => return Err(error.into()),
+        }
+    }
+    Err(last_error
+        .unwrap_or_else(|| {
+            std::io::Error::new(
+                std::io::ErrorKind::AlreadyExists,
+                "overlay temp file name collision",
+            )
+        })
+        .into())
+}
+
+async fn write_new_overlay_file(path: &Path, text: &str) -> std::io::Result<()> {
+    let mut options = tokio::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    options.mode(0o600);
+    let mut file = options.open(path).await?;
+    let result = write_overlay_contents(&mut file, text).await;
+    if result.is_err() {
+        drop(file);
+        let _ = tokio::fs::remove_file(path).await;
+    }
+    result
+}
+
+async fn write_overlay_contents(file: &mut tokio::fs::File, text: &str) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        file.set_permissions(std::fs::Permissions::from_mode(0o600))
+            .await?;
+    }
+    file.write_all(text.as_bytes()).await
 }
 
 enum Side {
@@ -627,5 +678,47 @@ mod tests {
         std::fs::write(&temp, b"font").unwrap();
         assert_eq!(resolve_font_file(Some(&temp)), Some(temp.clone()));
         let _ = std::fs::remove_file(&temp);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn overlay_temp_files_are_owner_only_and_cleaned_up() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let mut overlay = TempOverlay::new();
+        let left = overlay
+            .write(Side::Left, "2026-12-30 12:00:00")
+            .await
+            .unwrap();
+        let right = overlay.write(Side::Right, "Garden").await.unwrap();
+        assert_ne!(left, right);
+        for (rendered, expected) in [(&left, "2026-12-30 12:00:00"), (&right, "Garden")] {
+            let path = Path::new(rendered);
+            let metadata = std::fs::metadata(path).unwrap();
+            assert_eq!(metadata.permissions().mode() & 0o777, 0o600);
+            assert_eq!(std::fs::read_to_string(path).unwrap(), expected);
+        }
+        overlay.cleanup().await;
+        assert!(!Path::new(&left).exists());
+        assert!(!Path::new(&right).exists());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn overlay_temp_file_creation_does_not_follow_symlinks() {
+        let dir = std::env::temp_dir().join(format!(
+            "camera-hub-overlay-test-{}-{}",
+            std::process::id(),
+            OVERLAY_FILE_COUNTER.fetch_add(1, Ordering::Relaxed)
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let victim = dir.join("victim.txt");
+        std::fs::write(&victim, "unchanged").unwrap();
+        let link = dir.join("overlay.txt");
+        std::os::unix::fs::symlink(&victim, &link).unwrap();
+        let error = write_new_overlay_file(&link, "payload").await.unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::AlreadyExists);
+        assert_eq!(std::fs::read_to_string(&victim).unwrap(), "unchanged");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
