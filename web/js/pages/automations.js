@@ -51,7 +51,7 @@ function summaryHtml(cameras) {
       <div class="stat-card">
         <div class="stat-card-top"><span class="stat-card-label">Benachrichtigungen</span><span class="stat-card-icon motion">${icon('bell')}</span></div>
         <div class="stat-card-value">${withNotifications.length}</div>
-        <div class="stat-card-sub">${withNotifications.length ? `Kameras mit aktivem Dienst: ${withNotifications.map((c) => c.name || `Kamera ${c.id}`).slice(0, 3).join(', ')}${withNotifications.length > 3 ? ' …' : ''}` : 'Keine Dienste aktiviert'}</div>
+        <div class="stat-card-sub">${withNotifications.length ? `Kameras mit aktivem Dienst: ${withNotifications.map((c) => esc(c.name || `Kamera ${c.id}`)).slice(0, 3).join(', ')}${withNotifications.length > 3 ? ' …' : ''}` : 'Keine Dienste aktiviert'}</div>
       </div>
       <div class="stat-card">
         <div class="stat-card-top"><span class="stat-card-label">Eigene Aktionen</span><span class="stat-card-icon success">${icon('zap')}</span></div>
