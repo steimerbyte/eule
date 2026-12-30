@@ -204,7 +204,7 @@ impl From<CaptureError> for ApiError {
     fn from(error: CaptureError) -> Self {
         match error {
             CaptureError::CameraNotFound(_) => Self::not_found("camera not found"),
-            CaptureError::CameraDisabled(_) | CaptureError::Offline(..) => {
+            CaptureError::CameraDisabled(_) | CaptureError::Offline(..) | CaptureError::Busy => {
                 Self::service_unavailable(error.to_string())
             }
             CaptureError::InvalidConfig(message) | CaptureError::InvalidArgument(message) => {
@@ -234,5 +234,17 @@ impl From<MotionError> for ApiError {
                 Self::internal(error.to_string())
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn capture_busy_maps_to_service_unavailable() {
+        let error = ApiError::from(CaptureError::Busy);
+        assert_eq!(error.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(error.message(), "capture pipeline is busy");
     }
 }

@@ -12,10 +12,12 @@ mod ffmpeg;
 mod framing;
 mod manager;
 mod network;
+mod resources;
 mod state;
 mod types;
 mod ustreamer;
 
 pub use error::CaptureError;
 pub use manager::CaptureManager;
+pub use resources::{MAX_CONCURRENT_SNAPSHOTS, MAX_CONCURRENT_STREAMS, MAX_STREAMS_PER_CAMERA};
 pub use types::{CAPTURE_CONTENT_TYPE, CaptureConfig, MjpegStream, MotionStateUpdate, TestResult};

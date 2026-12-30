@@ -2,6 +2,7 @@
 
 use std::path::PathBuf;
 use std::pin::Pin;
+use std::task::{Context, Poll};
 use std::time::Duration;
 
 use bytes::Bytes;
@@ -9,6 +10,7 @@ use futures_util::Stream;
 use serde::{Deserialize, Serialize};
 
 use crate::CaptureError;
+use crate::resources::StreamPermits;
 
 /// Content type of the reframed MJPEG stream returned by [`crate::MjpegStream`].
 pub const CAPTURE_CONTENT_TYPE: &str = "multipart/x-mixed-replace; boundary=frame";
@@ -122,5 +124,35 @@ impl std::fmt::Debug for MjpegStream {
             .debug_struct("MjpegStream")
             .field("content_type", &self.content_type)
             .finish_non_exhaustive()
+    }
+}
+
+impl MjpegStream {
+    /// Wraps the frame stream so the stream permits drop with the response body.
+    pub(crate) fn with_permits(self, permits: StreamPermits) -> Self {
+        let MjpegStream {
+            content_type,
+            stream,
+        } = self;
+        MjpegStream {
+            content_type,
+            stream: Box::pin(PermitStream {
+                inner: stream,
+                _permits: permits,
+            }),
+        }
+    }
+}
+
+struct PermitStream {
+    inner: Pin<Box<dyn Stream<Item = Result<Bytes, CaptureError>> + Send + 'static>>,
+    _permits: StreamPermits,
+}
+
+impl Stream for PermitStream {
+    type Item = Result<Bytes, CaptureError>;
+
+    fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        self.inner.as_mut().poll_next(cx)
     }
 }

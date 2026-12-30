@@ -58,7 +58,7 @@ updating this file (see `AGENTS.md`).
 | 415 | JSON request body sent with a missing or non-`application/json` Content-Type |
 | 416 | Unsatisfiable media byte range (includes `Content-Range: bytes */<size>`) |
 | 429 | Login/setup failed-attempt rate limit exceeded: `{"error":"too many failed attempts; retry after <N> seconds"}` (no `Retry-After` header) |
-| 503 | Camera capture pipeline unavailable/offline |
+| 503 | Camera capture pipeline unavailable/offline or capture concurrency limit reached |
 | 504 | Zip or timelapse job exceeded its configured timeout |
 
 ## 2. Authentication, sessions, CSRF and roles
@@ -710,7 +710,7 @@ optional integers 16..=4096 (each individually bounded; aspect ratio not
 enforced); out-of-range/invalid → `400`; `t` is an ignored cache-buster.
 Response `200` `Content-Type: image/jpeg`, `Cache-Control: no-store`.
 Errors: `400`, `403` (admin-only camera for guest), `404`, `503` if capture
-offline.
+offline or the bounded snapshot slots are busy.
 
 ### `GET /api/v1/cameras/{id}/stream.mjpg`
 
@@ -719,8 +719,8 @@ Same auth/camera checks. Response `200`
 `Cache-Control: no-store`. Each part is `--frame\r\nContent-Type: image/jpeg
 \r\nContent-Length: <n>\r\n\r\n<jpeg bytes>\r\n`. The stream stays open until
 the client disconnects, the camera is disabled/deleted, or capture fails
-(connection ends). `503` if capture cannot start; errors before streaming
-start are JSON.
+(connection ends). `503` if capture cannot start or the bounded global/per-camera
+stream slots are busy; errors before streaming start are JSON.
 
 ### `GET /api/v1/cameras/{id}/state`
 

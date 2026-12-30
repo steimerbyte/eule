@@ -43,6 +43,9 @@ pub enum CaptureError {
     /// Spawning a child process failed.
     #[error("failed to spawn process: {0}")]
     Spawn(String),
+    /// Too many capture operations are already in flight.
+    #[error("capture pipeline is busy")]
+    Busy,
     /// Filesystem or process I/O failed.
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),

@@ -19,6 +19,7 @@ use crate::framing::{Redactor, resolve_timezone};
 use crate::network::{
     fetch_jpeg_url, network_snapshot, open_mjpeg_url_stream, open_network_stream,
 };
+use crate::resources::CaptureLimits;
 use crate::state::CameraShared;
 use crate::types::{CaptureConfig, MotionStateUpdate, TestResult};
 use crate::ustreamer::{
@@ -39,6 +40,7 @@ struct CaptureManagerInner {
     cameras: Mutex<HashMap<u64, Arc<CameraEntry>>>,
     ops: Mutex<()>,
     drawtext: OnceCell<bool>,
+    limits: CaptureLimits,
 }
 
 struct CameraEntry {
@@ -78,6 +80,7 @@ impl CaptureManager {
                 cameras: Mutex::new(HashMap::new()),
                 ops: Mutex::new(()),
                 drawtext: OnceCell::new(),
+                limits: CaptureLimits::new(),
             }),
         })
     }
@@ -247,6 +250,7 @@ impl CaptureManager {
     ) -> Result<Vec<u8>, CaptureError> {
         validate_display_size(width, height)?;
         let entry = self.entry(camera_id).await?;
+        let _snapshot_permit = self.inner.limits.try_snapshot()?;
         let raw = self.get_snapshot(camera_id).await?;
         let drawtext = self.supports_drawtext().await;
         let has_overlay = drawtext
@@ -283,6 +287,7 @@ impl CaptureManager {
                 "live streaming is disabled for this camera".to_owned(),
             ));
         }
+        let permits = self.inner.limits.try_stream(camera_id).await?;
         let timeout = self.inner.config.stream_connect_timeout;
         let result = match entry.config.camera_type {
             CameraType::Local => {
@@ -300,12 +305,13 @@ impl CaptureManager {
                 .await
             }
         };
-        result.map_err(|error| {
+        let stream = result.map_err(|error| {
             let redactor = Redactor::from_config(&entry.config);
             let message = redactor.clean(&error.to_string(), STDERR_LIMIT);
             tracing::warn!(camera_id, error = %message, "failed to open stream");
             CaptureError::Offline(camera_id, message)
-        })
+        })?;
+        Ok(stream.with_permits(permits))
     }
 
     /// Returns the loopback ustreamer stream URL for a local camera id.
