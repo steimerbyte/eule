@@ -7,6 +7,10 @@
 
 mod common;
 
+use std::fs::{self, File, FileTimes};
+use std::os::unix::fs::PermissionsExt;
+use std::time::{Duration, UNIX_EPOCH};
+
 use axum::http::{Method, StatusCode};
 use common::{ADMIN_PASSWORD, GUEST_PASSWORD, TestApp};
 use serde_json::{Value, json};
@@ -237,6 +241,108 @@ async fn guest_camera_list_and_get_redact_secret_bearing_fields() {
         "guest camera get leaked secret-bearing value"
     );
     assert_guest_redaction(&guest_get.json());
+
+    app.shutdown().await;
+}
+
+fn write_fixture(root: &std::path::Path, relative: &str, bytes: &[u8], mtime: &str) {
+    let path = root.join(relative);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(&path, bytes).unwrap();
+    let timestamp = chrono::DateTime::parse_from_rfc3339(mtime)
+        .unwrap()
+        .timestamp() as u64;
+    let time = UNIX_EPOCH + Duration::from_secs(timestamp);
+    let file = File::options().write(true).open(&path).unwrap();
+    file.set_times(FileTimes::new().set_modified(time)).unwrap();
+}
+
+fn install_fake_ffmpeg(app: &TestApp) {
+    let path = app.dir.path().join("missing-ffmpeg");
+    fs::write(
+        &path,
+        "#!/bin/sh\nfor last; do :; done\nprintf '\\377\\330\\377\\331' > \"$last\"\n",
+    )
+    .unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+#[tokio::test]
+async fn deleted_admin_only_camera_media_stays_forbidden_for_guests() {
+    let mut app = TestApp::new().await;
+    app.setup_admin().await;
+    install_fake_ffmpeg(&app);
+
+    let created = app
+        .admin_json(
+            Method::POST,
+            "/api/v1/cameras",
+            &json!({
+                "name": "Private Camera",
+                "admin_only": true,
+                "enabled": false,
+                "device": "/nonexistent/video96"
+            }),
+        )
+        .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.text());
+    let private_id = created.json()["id"].as_u64().unwrap();
+
+    let jpeg = b"\xFF\xD8\xFF\xDB\xFF\xD9";
+    write_fixture(
+        &app.media_root,
+        "1/pictures/2026-12-30/public.jpg",
+        jpeg,
+        "2026-12-30T12:00:00Z",
+    );
+    let private_rel = format!("{private_id}/pictures/2026-12-30/private.jpg");
+    write_fixture(&app.media_root, &private_rel, jpeg, "2026-12-30T12:00:00Z");
+
+    let public_file = "/api/v1/media/file?path=1/pictures/2026-12-30/public.jpg";
+    let public_thumb = "/api/v1/media/thumbnail?path=1/pictures/2026-12-30/public.jpg";
+    let private_file = format!("/api/v1/media/file?path={private_rel}");
+    let private_thumb = format!("/api/v1/media/thumbnail?path={private_rel}");
+
+    let timelapse = app
+        .admin_json(
+            Method::POST,
+            &format!("/api/v1/cameras/{private_id}/media/timelapse"),
+            &json!({"date": "2026-12-30"}),
+        )
+        .await;
+    assert_eq!(timelapse.status, StatusCode::OK, "{}", timelapse.text());
+    let timelapse_url = timelapse.json()["url"].as_str().unwrap().to_owned();
+
+    enable_guest_and_login(&mut app).await;
+
+    // Non-admin camera media stays readable for guests.
+    assert_eq!(app.get(public_file).await.status, StatusCode::OK);
+    assert_eq!(app.get(public_thumb).await.status, StatusCode::OK);
+
+    // Existing admin-only camera media and timelapse are forbidden for guests.
+    assert_eq!(app.get(&private_file).await.status, StatusCode::FORBIDDEN);
+    assert_eq!(app.get(&private_thumb).await.status, StatusCode::FORBIDDEN);
+    assert_eq!(app.get(&timelapse_url).await.status, StatusCode::FORBIDDEN);
+
+    // Admin can access while the camera exists and after deleting it.
+    app.login_as("admin", ADMIN_PASSWORD).await;
+    assert_eq!(app.get(&private_file).await.status, StatusCode::OK);
+    assert_eq!(app.get(&private_thumb).await.status, StatusCode::OK);
+    assert_eq!(app.get(&timelapse_url).await.status, StatusCode::OK);
+    let deleted = app
+        .admin_delete(&format!("/api/v1/cameras/{private_id}"))
+        .await;
+    assert_eq!(deleted.status, StatusCode::OK, "{}", deleted.text());
+    assert_eq!(app.get(&private_file).await.status, StatusCode::OK);
+    assert_eq!(app.get(&private_thumb).await.status, StatusCode::OK);
+    assert_eq!(app.get(&timelapse_url).await.status, StatusCode::OK);
+
+    // Guests stay forbidden for retained media of the deleted camera.
+    app.set_cookie(None, None);
+    app.login_as("guest", GUEST_PASSWORD).await;
+    assert_eq!(app.get(&private_file).await.status, StatusCode::FORBIDDEN);
+    assert_eq!(app.get(&private_thumb).await.status, StatusCode::FORBIDDEN);
+    assert_eq!(app.get(&timelapse_url).await.status, StatusCode::FORBIDDEN);
 
     app.shutdown().await;
 }

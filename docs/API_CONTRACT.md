@@ -685,8 +685,10 @@ validation; `404` unknown. Restarts capture/motion/media state as needed.
 ### `DELETE /api/v1/cameras/{id}`
 
 Admin + CSRF. Stops the camera runtime and removes configuration; media files
-under `<media_root>/<id>/` are retained on disk (not deleted). Response
-`200 {"ok":true}`; `404`.
+under `<media_root>/<id>/` are retained on disk (not deleted). Retained media
+of a deleted camera remains readable by admins only; guests get `403` from
+`/api/v1/media/file`, `/api/v1/media/thumbnail` and
+`/api/v1/media/timelapse/{token}`. Response `200 {"ok":true}`; `404`.
 
 ### `POST /api/v1/cameras/test`
 
@@ -842,17 +844,21 @@ Responses:
 
 Downloads a timelapse created above. `token` is an opaque URL-safe identifier
 mapped server-side to a generated file and its camera; no path is accepted.
-Auth required; camera `admin_only` rules apply. `token` is valid for 1 hour
-after creation; after expiry or server restart → `404`. Response `200` with
-the movie content type (`video/mp4` or `video/x-matroska`) and
+Auth required; camera `admin_only` rules apply fail-closed: guests get `403`
+when the owning camera is `admin_only` or no longer exists, while admins keep
+access to retained timelapse tokens. `token` is valid for 1 hour after
+creation; after expiry or server restart → `404`. Response `200` with the
+movie content type (`video/mp4` or `video/x-matroska`) and
 `Content-Disposition: attachment; filename="<name>"`.
 
 #### `GET /api/v1/media/file?path=&download=1`
 
 - `path`: required canonical relative media path (percent-encoded query).
   Normalized/parsed with `hub-core`; invalid → `400`.
-- Auth: session/API key required; if the path's camera id is `admin_only`,
-  guests get `403`. Missing file → `404`.
+- Auth: session/API key required; guests get `403` if the path's camera id is
+  `admin_only` or the camera no longer exists (fail closed for retained
+  media). Admins may read retained media of deleted cameras. Missing file →
+  `404`.
 - Response `200` with `Content-Type` by extension, `Accept-Ranges: bytes`,
   `Content-Length`. `download=1` adds `Content-Disposition: attachment;
   filename="<basename>"`; otherwise inline.
@@ -864,8 +870,9 @@ the movie content type (`video/mp4` or `video/x-matroska`) and
 
 #### `GET /api/v1/media/thumbnail?path=`
 
-Same `path`/auth/admin-only handling as `/media/file`. Returns a cached JPEG
-thumbnail generated from a picture or the first frame of a movie:
+Same `path`/auth/admin-only and fail-closed guest handling as `/media/file`.
+Returns a cached JPEG thumbnail generated from a picture or the first frame of
+a movie:
 `200 Content-Type: image/jpeg`. Missing file or unsupported media → `404`;
 invalid path `400`. No Range support.
 

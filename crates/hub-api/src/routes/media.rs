@@ -206,12 +206,7 @@ pub async fn download_timelapse(
     auth.require_authenticated()?;
     let media = state.current_media();
     let entry = media.resolve_timelapse(&token)?;
-    if !auth.is_admin()
-        && let Some(camera) = state.store.get_camera(entry.camera_id)?
-        && camera.admin_only
-    {
-        return Err(ApiError::forbidden("admin-only camera"));
-    }
+    ensure_media_access(&state, &auth, entry.camera_id)?;
     let range = headers
         .get(header::RANGE)
         .and_then(|value| value.to_str().ok());
@@ -287,12 +282,11 @@ fn ensure_media_access(
     if auth.is_admin() {
         return Ok(());
     }
-    if let Some(camera) = state.store.get_camera(camera_id)?
-        && camera.admin_only
-    {
-        return Err(ApiError::forbidden("admin-only camera"));
+    match state.store.get_camera(camera_id)? {
+        Some(camera) if !camera.admin_only => Ok(()),
+        Some(_) => Err(ApiError::forbidden("admin-only camera")),
+        None => Err(ApiError::forbidden("camera not found")),
     }
-    Ok(())
 }
 
 fn parse_kind(text: Option<&str>) -> Result<MediaKind, ApiError> {
