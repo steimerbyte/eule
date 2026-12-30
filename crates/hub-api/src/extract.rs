@@ -6,7 +6,7 @@ use std::net::IpAddr;
 use axum::body::Body;
 use axum::extract::{FromRequest, FromRequestParts, Request};
 use axum::http::request::Parts;
-use axum::http::{HeaderMap, Uri};
+use axum::http::{HeaderMap, StatusCode, Uri, header};
 use http_body_util::BodyExt;
 use hub_auth::AuthContext;
 use hub_auth::AuthMethod;
@@ -144,7 +144,8 @@ where
     }
 }
 
-/// Parsed JSON body wrapper enforcing the 1 MiB limit and mapping errors to 400/413.
+/// Parsed JSON body wrapper enforcing the `application/json` content type and
+/// the 1 MiB limit, mapping errors to 400/413/415.
 pub struct JsonBody<T>(pub T);
 
 impl<S, T> FromRequest<S> for JsonBody<T>
@@ -155,10 +156,27 @@ where
     type Rejection = ApiError;
 
     async fn from_request(request: Request, _state: &S) -> Result<Self, Self::Rejection> {
+        ensure_json_content_type(request.headers())?;
         let bytes = collect_body(request.into_body(), MAX_JSON_BODY_BYTES).await?;
         let value = serde_json::from_slice::<T>(&bytes)
             .map_err(|error| ApiError::bad_request(format!("invalid JSON: {error}")))?;
         Ok(Self(value))
+    }
+}
+
+fn ensure_json_content_type(headers: &HeaderMap) -> Result<(), ApiError> {
+    let is_json = headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.split(';').next())
+        .is_some_and(|media_type| media_type.trim().eq_ignore_ascii_case("application/json"));
+    if is_json {
+        Ok(())
+    } else {
+        Err(ApiError::new(
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            "content type must be application/json",
+        ))
     }
 }
 

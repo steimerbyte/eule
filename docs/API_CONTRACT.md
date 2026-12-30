@@ -11,7 +11,10 @@ updating this file (see `AGENTS.md`).
 - **Base path**: all API endpoints are under `/api/v1`. Paths below are written
   with the `/api/v1` prefix.
 - **Content types**: JSON is `application/json; charset=utf-8` with snake_case
-  keys. Binary endpoints document their own content type.
+  keys. Request handlers that read a JSON body require a
+  `Content-Type: application/json` media type (parameters such as
+  `; charset=utf-8` and case variations are accepted; missing or other media
+  types return `415`). Binary endpoints document their own content type.
 - **Timestamps**: `created_at`, `updated_at`, `started_at`, `ended_at`,
   `generated_at`, `last_motion_at`, `last_used_at` and `modified_at` are
   RFC 3339 UTC strings (e.g. `2026-12-30T12:00:00Z`) or `null` when nullable.
@@ -47,11 +50,12 @@ updating this file (see `AGENTS.md`).
 | 206 | Partial content (media `Range` response) |
 | 400 | Invalid JSON, unknown field, validation error, bad query/cursor/range params |
 | 401 | Not authenticated, session expired, setup required, or invalid API key |
-| 403 | Forbidden: wrong role, admin-only camera, API key restricted endpoint, missing/invalid CSRF token, invalid setup token |
+| 403 | Forbidden: wrong role, admin-only camera, API key restricted endpoint, missing/invalid CSRF token, cross-origin/fetch-metadata rejection, invalid setup token |
 | 404 | Unknown camera/endpoint/media/log/timelapse token |
 | 405 | Disallowed method on a static/non-API path |
 | 409 | State conflict (setup already completed, setup required, auth disabled where a session action is required) |
 | 413 | Backup/restore or JSON body too large |
+| 415 | JSON request body sent with a missing or non-`application/json` Content-Type |
 | 416 | Unsatisfiable media byte range (includes `Content-Range: bytes */<size>`) |
 | 429 | Login/setup failed-attempt rate limit exceeded: `{"error":"too many failed attempts; retry after <N> seconds"}` (no `Retry-After` header) |
 | 503 | Camera capture pipeline unavailable/offline |
@@ -78,6 +82,15 @@ updating this file (see `AGENTS.md`).
   CSRF is **exempt** only for:
   - `POST /api/v1/setup` and `POST /api/v1/auth/login` (no session exists yet),
   - requests authenticated by API key (header auth, see 2.4).
+- **Cross-origin request gate**: every unsafe method (`POST`, `PUT`, `PATCH`,
+  `DELETE`) is rejected with `403 {"error":"cross-origin request blocked"}`
+  when `Sec-Fetch-Site: cross-site` is present, or when an `Origin` header is
+  present and its `http`/`https` host:port (normalizing default ports 80/443)
+  does not match the request `Host` header; `Origin: null` and unparseable
+  Origins are rejected. This gate applies regardless of auth mode, API-key or
+  session state, including `POST /api/v1/setup` and `POST /api/v1/auth/login`.
+  Requests without `Origin`/`Sec-Fetch-Site` (CLI/API clients) are allowed and
+  remain subject to the CSRF token check for cookie sessions.
 - **API keys**: sent as `Authorization: Bearer <key>` or `X-API-Key: <key>`.
   If both headers are present, `Authorization: Bearer` takes precedence.
   Keys have a `ch_` prefix, are shown once in the creation response, and are

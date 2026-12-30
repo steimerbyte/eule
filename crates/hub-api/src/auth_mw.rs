@@ -4,6 +4,7 @@
 use std::time::Duration;
 
 use axum::extract::{Request, State};
+use axum::http::uri::Authority;
 use axum::http::{HeaderMap, Method, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
@@ -25,6 +26,9 @@ pub async fn auth_middleware(
 ) -> Response {
     let path = request.uri().path().to_owned();
     let method = request.method().clone();
+    if let Err(error) = check_origin(&method, request.headers()) {
+        return with_security_headers(error.into_response());
+    }
     let auth = match resolve_auth(&state, request.headers()).await {
         Ok(auth) => auth,
         Err(error) => return with_security_headers(error.into_response()),
@@ -135,6 +139,86 @@ fn session_cookie(headers: &HeaderMap) -> Option<String> {
         }
     }
     None
+}
+
+struct HostPort {
+    host: String,
+    port: Option<u16>,
+}
+
+fn check_origin(method: &Method, headers: &HeaderMap) -> Result<(), ApiError> {
+    if !is_unsafe_method(method) {
+        return Ok(());
+    }
+    if is_cross_site_fetch(headers) || !origin_matches_host(headers) {
+        return Err(ApiError::forbidden("cross-origin request blocked"));
+    }
+    Ok(())
+}
+
+fn is_unsafe_method(method: &Method) -> bool {
+    matches!(
+        *method,
+        Method::POST | Method::PUT | Method::PATCH | Method::DELETE
+    )
+}
+
+fn is_cross_site_fetch(headers: &HeaderMap) -> bool {
+    headers
+        .get("sec-fetch-site")
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|value| value.trim().eq_ignore_ascii_case("cross-site"))
+}
+
+fn origin_matches_host(headers: &HeaderMap) -> bool {
+    let Some(origin) = headers.get(header::ORIGIN) else {
+        return true;
+    };
+    let Ok(origin_text) = origin.to_str() else {
+        return false;
+    };
+    let Some((scheme, authority_text)) = origin_text.split_once("://") else {
+        return false;
+    };
+    let default_port = match scheme.to_ascii_lowercase().as_str() {
+        "http" => 80,
+        "https" => 443,
+        _ => return false,
+    };
+    let Some(origin_authority) = parse_host_port(authority_text) else {
+        return false;
+    };
+    let Some(host_header) = headers
+        .get(header::HOST)
+        .and_then(|value| value.to_str().ok())
+    else {
+        return false;
+    };
+    let Some(host_authority) = parse_host_port(host_header.trim()) else {
+        return false;
+    };
+    origin_authority
+        .host
+        .eq_ignore_ascii_case(&host_authority.host)
+        && host_authority.port.unwrap_or(default_port)
+            == origin_authority.port.unwrap_or(default_port)
+}
+
+fn parse_host_port(text: &str) -> Option<HostPort> {
+    if text
+        .chars()
+        .any(|ch| ch.is_whitespace() || matches!(ch, '/' | '?' | '#' | '@'))
+    {
+        return None;
+    }
+    let authority: Authority = text.parse().ok()?;
+    if authority.host().is_empty() {
+        return None;
+    }
+    Some(HostPort {
+        host: authority.host().to_ascii_lowercase(),
+        port: authority.port_u16(),
+    })
 }
 
 fn check_gates(
