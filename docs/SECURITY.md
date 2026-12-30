@@ -30,6 +30,21 @@ tree nor in published git history.
   placeholder host/user strings, and the current Eule brand. Test
   image fixtures must stay synthetic (colour bars / generated frames).
 
+## Runtime hardening and residual risks
+
+- **Network camera credentials:** HTTP(S) MJPEG snapshots and streams use the
+  in-process `reqwest` client, so credentials stay in memory and never appear
+  in process arguments. RTSP/Netcam sources and the ffmpeg fallback pass the
+  source URL (with embedded userinfo) to `-i`. ffmpeg 9.1's `http`, `https`,
+  `libcurl` and `rtsp` options provide no `.netrc`/credential-file mechanism
+  (`-auth_type` and `-headers` still take the credentials on the command line),
+  so the URL userinfo remains in argv. The systemd unit sets
+  `ProtectProc=invisible` and `ProcSubset=pid` to hide other users' `/proc`
+  entries. Residual risk: processes running as the same user can read argv,
+  and per-user systemd managers (as of systemd 263) ignore `ProtectProc`/
+  `ProcSubset` (they apply only to system services). Install the unit as a
+  system service with `User=<deploy-user>` where that visibility matters.
+
 ## Pre-publication checklist
 
 Run these checks before pushing to a public remote:

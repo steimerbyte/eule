@@ -277,6 +277,14 @@ template whose `__HUB_HOME__` placeholder is rendered with the remote user's
 - `NoNewPrivileges=true`, `PrivateTmp=true`, `ProtectSystem=strict`,
   `ReadWritePaths=$HOME/.local/share/camera-hub` (and optional
   `-$HOME/.config/camera-hub` if it exists; both rendered from `__HUB_HOME__`).
+- `ProtectProc=invisible` and `ProcSubset=pid` hide other users' `/proc/<pid>`
+  entries (including `/proc/<pid>/cmdline`, where ffmpeg input URLs may contain
+  network camera credentials) and non-process proc files. They are supported by
+  modern systemd (v247+) and require per-mount `hidepid=` support in the kernel.
+  Caveat: systemd still documents and applies `ProtectProc`/`ProcSubset` only
+  for system services; in a per-user unit (`systemctl --user`) they are accepted
+  syntax but silently ignored (verified on systemd 263). They take effect if the
+  unit is installed as a system service with `User=<deploy-user>`.
 - **Do not set `PrivateDevices=true`**: the hub-managed ustreamer child needs
   `/dev/video0`. `ProtectSystem=strict` only makes filesystems read-only; it
   does not restrict `/dev`.
