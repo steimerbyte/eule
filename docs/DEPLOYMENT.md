@@ -285,6 +285,13 @@ template whose `__HUB_HOME__` placeholder is rendered with the remote user's
   for system services; in a per-user unit (`systemctl --user`) they are accepted
   syntax but silently ignored (verified on systemd 263). They take effect if the
   unit is installed as a system service with `User=<deploy-user>`.
+- `UMask=0077` makes every file created by the service owner-only (SQLite
+  database and `-wal`/`-shm` sidecars, `hub.log`/`hub.log.1`, media and
+  cache). The binary also tightens existing DB/WAL/SHM and log files to `0600`
+  on open, independent of the process umask. Existing deployments should
+  tighten old state files once: `chmod 0600` on `data/hub.sqlite3*` and
+  `data/logs/hub.log*` (and `chmod 0700 data data/logs` if stricter directories
+  are wanted).
 - **Do not set `PrivateDevices=true`**: the hub-managed ustreamer child needs
   `/dev/video0`. `ProtectSystem=strict` only makes filesystems read-only; it
   does not restrict `/dev`.

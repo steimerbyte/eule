@@ -44,6 +44,9 @@ tree nor in published git history.
   and per-user systemd managers (as of systemd 263) ignore `ProtectProc`/
   `ProcSubset` (they apply only to system services). Install the unit as a
   system service with `User=<deploy-user>` where that visibility matters.
+- **Runtime file permissions:** SQLite database, `-wal`/`-shm` sidecars and
+  `hub.log` (including rotated `hub.log.1`) are kept owner-only (`0600`)
+  independent of the process umask; the unit also sets `UMask=0077`.
 
 ## Pre-publication checklist
 

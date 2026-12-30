@@ -2,6 +2,8 @@
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
+#[cfg(unix)]
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -24,7 +26,7 @@ struct LogFile {
 
 impl LogFile {
     fn open(path: PathBuf) -> io::Result<Self> {
-        let file = OpenOptions::new().create(true).append(true).open(&path)?;
+        let file = open_private_log_file(&path)?;
         let size = file.metadata().map(|metadata| metadata.len()).unwrap_or(0);
         Ok(Self { path, file, size })
     }
@@ -43,13 +45,33 @@ impl LogFile {
         let rotated = rotated_path(&self.path);
         let _ = fs::remove_file(&rotated);
         let _ = fs::rename(&self.path, &rotated);
-        self.file = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&self.path)?;
+        self.file = open_private_log_file(&self.path)?;
         self.size = 0;
         Ok(())
     }
+}
+
+fn open_private_log_file(path: &Path) -> io::Result<File> {
+    let mut options = OpenOptions::new();
+    options.create(true).append(true);
+    #[cfg(unix)]
+    options.mode(0o600);
+    let file = options.open(path)?;
+    restrict_log_permissions(&file)?;
+    Ok(file)
+}
+
+#[cfg(unix)]
+fn restrict_log_permissions(file: &File) -> io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let mut permissions = file.metadata()?.permissions();
+    permissions.set_mode(0o600);
+    file.set_permissions(permissions)
+}
+
+#[cfg(not(unix))]
+fn restrict_log_permissions(_file: &File) -> io::Result<()> {
+    Ok(())
 }
 
 fn rotated_path(path: &Path) -> PathBuf {
@@ -132,5 +154,61 @@ pub fn init(log_dir: &Path) {
             io::stderr(),
             "camera-hub: tracing subscriber already initialized"
         );
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static TEST_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+    fn test_log_dir() -> PathBuf {
+        std::env::temp_dir().join(format!(
+            "camera-hub-log-test-{}-{}",
+            std::process::id(),
+            TEST_COUNTER.fetch_add(1, Ordering::Relaxed)
+        ))
+    }
+
+    fn mode_of(path: &Path) -> u32 {
+        fs::metadata(path)
+            .map(|metadata| metadata.permissions().mode() & 0o777)
+            .unwrap_or(0)
+    }
+
+    #[test]
+    fn log_files_are_owner_only_across_rotation() {
+        let dir = test_log_dir();
+        fs::create_dir_all(&dir).expect("create log dir");
+        let path = dir.join(LOG_FILE_NAME);
+        let mut log = LogFile::open(path.clone()).expect("open log");
+        assert_eq!(mode_of(&path), 0o600, "fresh hub.log mode");
+        log.write_bytes(b"first line\n").expect("write");
+        log.size = MAX_LOG_BYTES;
+        log.write_bytes(b"next line\n").expect("write rotated");
+        assert_eq!(mode_of(&path), 0o600, "active hub.log mode");
+        assert_eq!(
+            mode_of(&rotated_path(&path)),
+            0o600,
+            "rotated hub.log.1 mode"
+        );
+        drop(log);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn opening_existing_world_readable_log_tightens_mode() {
+        let dir = test_log_dir();
+        fs::create_dir_all(&dir).expect("create log dir");
+        let path = dir.join(LOG_FILE_NAME);
+        fs::write(&path, b"legacy\n").expect("write legacy log");
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).expect("chmod legacy");
+        let log = LogFile::open(path.clone()).expect("open existing log");
+        assert_eq!(mode_of(&path), 0o600, "existing hub.log mode");
+        drop(log);
+        let _ = fs::remove_dir_all(&dir);
     }
 }

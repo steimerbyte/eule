@@ -34,6 +34,9 @@ TimeoutStopSec=15
 # it does not block /dev access.
 NoNewPrivileges=true
 PrivateTmp=true
+# State/log files (SQLite DB/-wal/-shm, hub.log) stay owner-only even when
+# created by SQLite or libraries that do not set an explicit mode.
+UMask=0077
 # Hide other users' /proc/<pid> entries and non-process proc files so ffmpeg
 # URLs (which may embed network camera credentials) are not readable by other
 # local users. systemd currently applies these to system services only;

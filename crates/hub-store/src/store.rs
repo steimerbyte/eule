@@ -28,21 +28,31 @@ impl Store {
     /// schema, default settings and the default local camera seed.
     pub fn open(path: impl AsRef<Path>) -> Result<Self, StoreError> {
         let path = path.as_ref();
-        if path != Path::new(":memory:")
-            && let Some(parent) = path.parent()
-            && !parent.as_os_str().is_empty()
-        {
-            fs::create_dir_all(parent)?;
+        let on_disk = path != Path::new(":memory:");
+        if on_disk {
+            if let Some(parent) = path.parent()
+                && !parent.as_os_str().is_empty()
+            {
+                fs::create_dir_all(parent)?;
+            }
+            create_owner_only_db_file(path)?;
+            restrict_owner_only(path)?;
         }
         let connection = Connection::open(path)?;
         connection.busy_timeout(BUSY_TIMEOUT)?;
         connection.execute_batch("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;")?;
+        if on_disk {
+            secure_database_files(path)?;
+        }
         let fresh = migrate(&connection)?;
         let store = Self {
             connection: Mutex::new(connection),
         };
         if fresh {
             store.seed_defaults()?;
+        }
+        if on_disk {
+            secure_database_files(path)?;
         }
         Ok(store)
     }
@@ -116,4 +126,54 @@ impl Store {
         )?;
         Ok(())
     }
+}
+
+#[cfg(unix)]
+fn create_owner_only_db_file(path: &Path) -> Result<(), StoreError> {
+    use std::os::unix::fs::OpenOptionsExt;
+    match fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(path)
+    {
+        Ok(_) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
+        Err(error) => Err(error.into()),
+    }
+}
+
+#[cfg(not(unix))]
+fn create_owner_only_db_file(_path: &Path) -> Result<(), StoreError> {
+    Ok(())
+}
+
+#[cfg(unix)]
+fn restrict_owner_only(path: &Path) -> Result<(), StoreError> {
+    use std::os::unix::fs::PermissionsExt;
+    match fs::metadata(path) {
+        Ok(metadata) => {
+            let mut permissions = metadata.permissions();
+            permissions.set_mode(0o600);
+            fs::set_permissions(path, permissions)?;
+            Ok(())
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error.into()),
+    }
+}
+
+#[cfg(not(unix))]
+fn restrict_owner_only(_path: &Path) -> Result<(), StoreError> {
+    Ok(())
+}
+
+fn secure_database_files(path: &Path) -> Result<(), StoreError> {
+    restrict_owner_only(path)?;
+    for suffix in ["-wal", "-shm"] {
+        let mut sidecar = path.as_os_str().to_owned();
+        sidecar.push(suffix);
+        restrict_owner_only(Path::new(sidecar.as_os_str()))?;
+    }
+    Ok(())
 }

@@ -17,6 +17,11 @@ fn unit_hides_other_users_proc_entries_and_keeps_device_access() {
 }
 
 #[test]
+fn unit_applies_owner_only_umask() {
+    assert!(active_lines().any(|line| line == "UMask=0077"));
+}
+
+#[test]
 fn unit_template_uses_only_placeholder_home_paths() {
     for line in active_lines() {
         assert!(
