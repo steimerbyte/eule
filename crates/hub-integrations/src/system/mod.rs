@@ -8,7 +8,7 @@ pub use parse::{CpuTimes, OsRelease};
 
 use std::collections::VecDeque;
 use std::path::Path;
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::time::{Duration, Instant};
 
 use chrono::{SecondsFormat, Utc};
@@ -318,7 +318,7 @@ pub struct HostDetails {
     pub kernel: String,
     /// camera-hub crate version.
     pub hub_version: String,
-    /// `rustc --version` output when the compiler is on `PATH`.
+    /// Cached `rustc --version` output when the compiler is on `PATH`.
     pub rust_version: Option<String>,
     /// Configured media root.
     pub media_root: String,
@@ -328,8 +328,35 @@ pub struct HostDetails {
     pub features: Vec<String>,
 }
 
-fn rustc_version() -> Option<String> {
-    let output = std::process::Command::new("rustc")
+/// Thread-safe process-lifetime cache for the `rustc --version` probe.
+#[derive(Debug, Default)]
+pub struct RustcVersionCache {
+    version: OnceLock<Option<String>>,
+}
+
+impl RustcVersionCache {
+    /// Creates an empty cache.
+    pub const fn new() -> Self {
+        Self {
+            version: OnceLock::new(),
+        }
+    }
+
+    /// Returns the cached `rustc --version` output, probing `rustc` at most once.
+    pub fn version(&self) -> Option<String> {
+        self.cached(|| probe_rustc_version(Path::new("rustc")))
+    }
+
+    /// Returns the cached probe result, invoking `probe` at most once.
+    pub fn cached(&self, probe: impl FnOnce() -> Option<String>) -> Option<String> {
+        self.version.get_or_init(probe).clone()
+    }
+}
+
+static RUSTC_VERSION: RustcVersionCache = RustcVersionCache::new();
+
+fn probe_rustc_version(binary: &Path) -> Option<String> {
+    let output = std::process::Command::new(binary)
         .arg("--version")
         .output()
         .ok()?;
@@ -342,6 +369,10 @@ fn rustc_version() -> Option<String> {
     } else {
         Some(crate::redact::truncate_chars(&text, 120))
     }
+}
+
+fn rustc_version() -> Option<String> {
+    RUSTC_VERSION.version()
 }
 
 fn supported_features() -> Vec<String> {

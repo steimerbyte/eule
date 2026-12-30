@@ -891,7 +891,8 @@ uptime, RFC 3339 generated_at).
 
 Admin or guest. Response `200` `SystemInfo`, including merged host fields
 (`hostname`, `os_id`, `os_name`, `os_version`, `kernel`, `rust_version`,
-`media_root`, `features`).
+`media_root`, `features`). The `rustc --version` probe is cached for the
+process lifetime.
 
 ### `GET /api/v1/logs`
 
