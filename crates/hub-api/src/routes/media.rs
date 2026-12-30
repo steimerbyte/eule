@@ -4,13 +4,16 @@ use std::collections::HashMap;
 use std::fs::File;
 use std::io::{Seek, SeekFrom};
 use std::path::Path as FsPath;
+use std::pin::Pin;
+use std::task::{Context, Poll};
 use std::time::Duration;
 
 use axum::extract::{OriginalUri, Path, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::Response;
+use futures_util::Stream;
 use hub_core::{MediaKind, parse_media_rel_path};
-use hub_media::{ListMediaQuery, TimelapseRequest, content_type_for_path, range_info};
+use hub_media::{ListMediaQuery, TimelapseRequest, ZipDownload, content_type_for_path, range_info};
 use serde::Deserialize;
 use serde_json::json;
 use tokio::fs::File as TokioFile;
@@ -130,7 +133,7 @@ pub async fn zip_media(
         .filter(|value| !value.is_empty());
     let timeout_seconds = state.store.get_settings()?.system.zip_timeout_seconds;
     let media = state.current_media();
-    let result = media
+    let download = media
         .zip_group(
             id,
             kind,
@@ -138,11 +141,22 @@ pub async fn zip_media(
             Duration::from_secs(u64::from(timeout_seconds)),
         )
         .await?;
-    let bytes_file = tokio::fs::File::from_std(
-        File::open(&result.path).map_err(|error| ApiError::internal(error.to_string()))?,
-    );
-    let _ = tokio::fs::remove_file(&result.path).await;
-    let mut response = Response::new(axum::body::Body::from_stream(ReaderStream::new(bytes_file)));
+    let file = match File::open(&download.path) {
+        Ok(file) => file,
+        Err(error) => {
+            let _ = tokio::fs::remove_file(&download.path).await;
+            return Err(ApiError::internal(error.to_string()));
+        }
+    };
+    let bytes_file = tokio::fs::File::from_std(file);
+    let _ = tokio::fs::remove_file(&download.path).await;
+    let size_bytes = download.size_bytes;
+    let filename = download.filename.clone();
+    let stream = ZipBodyStream {
+        inner: ReaderStream::new(bytes_file),
+        _download: download,
+    };
+    let mut response = Response::new(axum::body::Body::from_stream(stream));
     *response.status_mut() = StatusCode::OK;
     let headers = response.headers_mut();
     headers.insert(
@@ -151,10 +165,23 @@ pub async fn zip_media(
     );
     headers.insert(
         header::CONTENT_LENGTH,
-        header::HeaderValue::from(result.size_bytes),
+        header::HeaderValue::from(size_bytes),
     );
-    insert_disposition(headers, "attachment", &result.filename);
+    insert_disposition(headers, "attachment", &filename);
     Ok(response)
+}
+
+struct ZipBodyStream {
+    inner: ReaderStream<TokioFile>,
+    _download: ZipDownload,
+}
+
+impl Stream for ZipBodyStream {
+    type Item = <ReaderStream<TokioFile> as Stream>::Item;
+
+    fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        Pin::new(&mut self.inner).poll_next(cx)
+    }
 }
 
 pub async fn create_timelapse(

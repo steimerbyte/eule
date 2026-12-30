@@ -46,10 +46,18 @@ impl JobLimiter {
         }
     }
 
+    /// Acquires a permit without waiting, returning [`MediaError::Busy`] when full.
+    pub(crate) fn try_acquire_now(&self) -> Result<OwnedSemaphorePermit, MediaError> {
+        self.semaphore
+            .clone()
+            .try_acquire_owned()
+            .map_err(|_| MediaError::Busy)
+    }
+
     /// Acquires a permit without waiting.
     #[cfg(test)]
     pub(crate) fn try_acquire(&self) -> Option<OwnedSemaphorePermit> {
-        self.semaphore.clone().try_acquire_owned().ok()
+        self.try_acquire_now().ok()
     }
 
     /// Number of currently available permits.

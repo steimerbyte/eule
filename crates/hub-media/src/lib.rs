@@ -44,4 +44,4 @@ pub use template::{
     render_overlay_template,
 };
 pub use timelapse::{TIMELAPSE_TOKEN_TTL_SECS, TimelapseEntry, TimelapseRequest, TimelapseResult};
-pub use zip::{MAX_ZIP_BYTES, MAX_ZIP_FILES, ZipResult};
+pub use zip::{MAX_ZIP_BYTES, MAX_ZIP_FILES, ZipDownload, ZipResult};

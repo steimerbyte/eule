@@ -2,10 +2,12 @@
 
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Write};
+use std::ops::Deref;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use hub_core::{MediaKind, parse_media_rel_path};
+use tokio::sync::OwnedSemaphorePermit;
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipWriter};
 
@@ -36,6 +38,21 @@ pub struct ZipResult {
     pub file_count: usize,
 }
 
+/// Finished zip archive plus the media job permit held until the download ends.
+#[derive(Debug)]
+pub struct ZipDownload {
+    result: ZipResult,
+    _permit: OwnedSemaphorePermit,
+}
+
+impl Deref for ZipDownload {
+    type Target = ZipResult;
+
+    fn deref(&self) -> &Self::Target {
+        &self.result
+    }
+}
+
 struct ZipEntry {
     relative: String,
     absolute: PathBuf,
@@ -43,13 +60,15 @@ struct ZipEntry {
 
 impl MediaManager {
     /// Builds a zip archive for one camera/kind (and optional date) under a timeout.
+    ///
+    /// The returned [`ZipDownload`] holds the media job permit until it is dropped.
     pub async fn zip_group(
         &self,
         camera_id: u64,
         kind: MediaKind,
         date: Option<&str>,
         timeout: Duration,
-    ) -> Result<ZipResult, MediaError> {
+    ) -> Result<ZipDownload, MediaError> {
         if camera_id == 0 {
             return Err(MediaError::invalid("camera_id must be positive"));
         }
@@ -57,6 +76,7 @@ impl MediaManager {
         if let Some(date) = date {
             parse_date(date)?;
         }
+        let permit = self.limiter.try_acquire_now()?;
         let entries = self.collect_zip_entries(camera_id, kind, date)?;
         let filename = format!("camera-{camera_id}-{kind}-{}.zip", date.unwrap_or("all"));
         let zip_dir = self.paths.cache_dir.join("zip");
@@ -74,7 +94,12 @@ impl MediaManager {
         let joined = tokio::time::timeout(timeout, handle)
             .await
             .map_err(|_| MediaError::Timeout { job: "zip" })?;
-        joined.map_err(|error| MediaError::Zip(format!("zip task failed: {error}")))?
+        let result =
+            joined.map_err(|error| MediaError::Zip(format!("zip task failed: {error}")))??;
+        Ok(ZipDownload {
+            result,
+            _permit: permit,
+        })
     }
 
     fn collect_zip_entries(

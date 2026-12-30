@@ -58,7 +58,7 @@ updating this file (see `AGENTS.md`).
 | 415 | JSON request body sent with a missing or non-`application/json` Content-Type |
 | 416 | Unsatisfiable media byte range (includes `Content-Range: bytes */<size>`) |
 | 429 | Login/setup failed-attempt rate limit exceeded: `{"error":"too many failed attempts; retry after <N> seconds"}` (no `Retry-After` header) |
-| 503 | Camera capture pipeline unavailable/offline or capture concurrency limit reached |
+| 503 | Camera capture pipeline unavailable/offline, capture concurrency limit reached, or media job queue busy |
 | 504 | Zip or timelapse job exceeded its configured timeout |
 
 ## 2. Authentication, sessions, CSRF and roles
@@ -817,6 +817,9 @@ or delete-all:
   yields an empty valid zip.
 - Job timeout: `settings.system.zip_timeout_seconds` (1..=3600). On timeout:
   `504 {"error":"zip timed out"}`.
+- Concurrent zip jobs share the bounded media job limiter (default 2 slots) and
+  hold a slot until the download body completes or is dropped. When no slot is
+  free: `503 {"error":"media job queue is busy"}`.
 
 #### `POST /api/v1/cameras/{id}/media/timelapse`
 
@@ -956,7 +959,8 @@ require cameras to be online).
   path-allowlisted; restore preserves credentials/API keys to avoid lockout or
   key resurrection.
 - Bounded jobs: zip/timelapse timeouts are validated 1..=3600; zip/timelapse
-  concurrency is bounded by the hub-media semaphore; invalid timeouts/time
+  concurrency is bounded by the hub-media semaphore (zip slots stay reserved
+  until the download body completes or is dropped); invalid timeouts/time
   overflow must never panic.
 - Log lines endpoint uses allowlisted log names and bounded `lines`; no
   arbitrary path read.
