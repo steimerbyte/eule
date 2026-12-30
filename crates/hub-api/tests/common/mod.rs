@@ -4,14 +4,16 @@
 )]
 
 use std::fs;
+use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::time::Duration;
 
 use axum::Router;
 use axum::body::Body;
+use axum::extract::ConnectInfo;
 use axum::http::{HeaderMap, Method, Request, StatusCode};
 use http_body_util::BodyExt;
-use hub_api::{AppState, HubConfig, build_router};
+use hub_api::{AppState, HubConfig, TrustedProxy, build_router};
 use hub_store::Store;
 use serde_json::Value;
 use tempfile::TempDir;
@@ -19,6 +21,7 @@ use tower::ServiceExt;
 
 pub const ADMIN_PASSWORD: &str = "admin-password-123";
 pub const GUEST_PASSWORD: &str = "guest-password-123";
+const DEFAULT_PEER: ([u8; 4], u16) = ([192, 0, 2, 1], 41_000);
 
 pub struct Resp {
     pub status: StatusCode,
@@ -54,10 +57,15 @@ pub struct TestApp {
     pub setup_token: String,
     pub cookie: Option<String>,
     pub csrf: Option<String>,
+    pub peer_addr: SocketAddr,
 }
 
 impl TestApp {
     pub async fn new() -> Self {
+        Self::new_with_trusted_proxies(Vec::new()).await
+    }
+
+    pub async fn new_with_trusted_proxies(trusted_proxies: Vec<TrustedProxy>) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         let data_dir = root.join("data");
@@ -92,6 +100,7 @@ impl TestApp {
             v4l2_ctl_bin: root.join("missing-v4l2ctl"),
             port_base: 19_000,
             retry_interval: Duration::from_secs(5),
+            trusted_proxies,
         };
         let state = AppState::initialize(config).await.unwrap();
         let router = build_router(state.clone());
@@ -110,11 +119,25 @@ impl TestApp {
             setup_token,
             cookie: None,
             csrf: None,
+            peer_addr: SocketAddr::from(DEFAULT_PEER),
         }
     }
 
     pub async fn raw(
         &self,
+        method: Method,
+        path: &str,
+        body: Option<Vec<u8>>,
+        content_type: Option<&str>,
+        headers: &[(&str, &str)],
+    ) -> Resp {
+        self.raw_from_peer(self.peer_addr, method, path, body, content_type, headers)
+            .await
+    }
+
+    pub async fn raw_from_peer(
+        &self,
+        peer: SocketAddr,
         method: Method,
         path: &str,
         body: Option<Vec<u8>>,
@@ -128,9 +151,10 @@ impl TestApp {
         if let Some(content_type) = content_type {
             builder = builder.header("content-type", content_type);
         }
-        let request = builder
+        let mut request = builder
             .body(body.map(Body::from).unwrap_or_else(Body::empty))
             .unwrap();
+        request.extensions_mut().insert(ConnectInfo(peer));
         let response = self.router.clone().oneshot(request).await.unwrap();
         let status = response.status();
         let headers = response.headers().clone();

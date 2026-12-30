@@ -60,7 +60,7 @@ fn run_reset_setup_token() -> ExitCode {
 }
 
 fn reset_setup_token() -> Result<PathBuf, String> {
-    let config = hub_config_from_env();
+    let config = hub_config_from_env()?;
     let store = hub_store::Store::open(config.data_dir.join("hub.sqlite3"))
         .map_err(|error| format!("failed to open store: {error}"))?;
     hub_auth::reset_setup_token(&store, &config.setup_token_path)
@@ -76,7 +76,13 @@ fn run_serve() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let config = hub_config_from_env();
+    let config = match hub_config_from_env() {
+        Ok(config) => config,
+        Err(error) => {
+            report_error(&error);
+            return ExitCode::FAILURE;
+        }
+    };
     logging::init(&config.data_dir.join("logs"));
     let runtime = match tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
@@ -116,7 +122,8 @@ async fn serve(config: HubConfig, bind: SocketAddr) -> Result<(), String> {
         let _ = shutdown_tx.send(true);
         signal_state.shutdown().await;
     });
-    let server = axum::serve(listener, router).with_graceful_shutdown(async move {
+    let service = router.into_make_service_with_connect_info::<SocketAddr>();
+    let server = axum::serve(listener, service).with_graceful_shutdown(async move {
         let _ = shutdown_rx.wait_for(|value| *value).await;
     });
     let result = server.await;
@@ -147,10 +154,13 @@ async fn wait_for_signal() {
     }
 }
 
-fn hub_config_from_env() -> HubConfig {
+fn hub_config_from_env() -> Result<HubConfig, String> {
     let home = home_dir();
     let hub_dir = home.join(".local/share/camera-hub");
-    HubConfig {
+    let trusted_proxies_text = env_or("CAMERA_HUB_TRUSTED_PROXIES", "");
+    let trusted_proxies = hub_api::parse_trusted_proxies(&trusted_proxies_text)
+        .map_err(|error| format!("invalid CAMERA_HUB_TRUSTED_PROXIES: {error}"))?;
+    Ok(HubConfig {
         data_dir: env_path_or("CAMERA_HUB_DATA_DIR", hub_dir.join("data")),
         web_dir: env_path_or("CAMERA_HUB_WEB_DIR", hub_dir.join("current/web")),
         setup_token_path: env_path_or("CAMERA_HUB_SETUP_TOKEN_PATH", hub_dir.join("setup-token")),
@@ -165,7 +175,8 @@ fn hub_config_from_env() -> HubConfig {
         )),
         port_base: HubConfig::DEFAULT_PORT_BASE,
         retry_interval: std::time::Duration::from_secs(30),
-    }
+        trusted_proxies,
+    })
 }
 
 fn home_dir() -> PathBuf {

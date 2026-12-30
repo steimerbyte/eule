@@ -67,9 +67,10 @@ updating this file (see `AGENTS.md`).
   The server logs only the **path** of that file, never the token value.
   The file is deleted once setup succeeds.
 - Sessions use an HttpOnly, SameSite=Lax, `Path=/` cookie named `hub_session`
-  (set with `Secure` when served over HTTPS). The cookie value is opaque and
-  rotated on login/setup. Session expiry is server-side and sliding or fixed;
-  clients treat any `401` as "not logged in".
+  (set with `Secure` when served over HTTPS; `X-Forwarded-Proto`/`Forwarded`
+  are only honored when the TCP peer is in `CAMERA_HUB_TRUSTED_PROXIES`). The
+  cookie value is opaque and rotated on login/setup. Session expiry is
+  server-side and sliding or fixed; clients treat any `401` as "not logged in".
 - **CSRF**: cookie-authenticated mutations (`POST`, `PUT`, `PATCH`, `DELETE`)
   must send `X-CSRF-Token` equal to the `csrf_token` returned by
   `/api/v1/me` (and by `POST /setup` and `POST /auth/login`). Missing or wrong
@@ -93,8 +94,10 @@ updating this file (see `AGENTS.md`).
 - **Failed-attempt rate limiting**: in-memory per hub process (`hub-auth`).
   `POST /api/v1/auth/login` tracks failures under a
   `username|client_ip` key (each truncated to 64 characters; `client_ip` is the
-  first `X-Forwarded-For` entry when non-empty, else `X-Real-IP`, else
-  `unknown`).
+  TCP peer address, or—only when that peer is in the comma-separated IP/CIDR
+  `CAMERA_HUB_TRUSTED_PROXIES` allowlist—the first `X-Forwarded-For` entry
+  when non-empty, else `X-Real-IP`, falling back to the peer address; there is
+  no shared `unknown` key).
   `POST /api/v1/setup` uses one shared key for invalid setup tokens. The first
   five failures return the normal `401`/`403` responses; the fifth failure arms
   a 30 s block, and each subsequent failure doubles it (30, 60, 120, 240, 480,
@@ -905,7 +908,9 @@ require cameras to be online).
 ## 10. Security and operational notes
 
 - Serve over HTTPS in production (reverse proxy); set `Secure` on
-  `hub_session` there. Keep `setup-token` at mode `0600`; never log its value.
+  `hub_session` there and list the proxy IP/CIDR in
+  `CAMERA_HUB_TRUSTED_PROXIES` so forwarded proto/for headers are honored.
+  Keep `setup-token` at mode `0600`; never log its value.
 - Camera secrets and notification/upload credentials are stored server-side and
   never returned by any API response (including `/settings/dump`).
 - All file-serving endpoints are rooted at `media_root`; path normalization,

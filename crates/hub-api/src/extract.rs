@@ -1,6 +1,7 @@
 //! Request extractors, auth context and query helpers for hub-api handlers.
 
 use std::collections::HashMap;
+use std::net::IpAddr;
 
 use axum::body::Body;
 use axum::extract::{FromRequest, FromRequestParts, Request};
@@ -13,6 +14,7 @@ use hub_core::Role;
 use serde::de::DeserializeOwned;
 
 use crate::error::ApiError;
+use crate::trusted_proxy::TrustedProxy;
 
 /// Maximum JSON request body size (1 MiB).
 pub const MAX_JSON_BODY_BYTES: usize = 1024 * 1024;
@@ -227,8 +229,38 @@ pub fn query_u32(params: &HashMap<String, String>, name: &str) -> Result<Option<
     }
 }
 
-/// Returns whether a request was made over HTTPS (direct or via reverse proxy).
-pub fn is_https(headers: &HeaderMap) -> bool {
+/// Returns whether the immediate peer is a configured trusted proxy.
+fn is_trusted_proxy(peer: IpAddr, trusted_proxies: &[TrustedProxy]) -> bool {
+    trusted_proxies.iter().any(|proxy| proxy.contains(peer))
+}
+
+/// Resolves the client IP used for failed-login rate limiting.
+///
+/// Forwarded headers are only honored when the peer is a trusted proxy;
+/// otherwise the socket peer address is used.
+pub fn client_ip(headers: &HeaderMap, peer: IpAddr, trusted_proxies: &[TrustedProxy]) -> String {
+    if is_trusted_proxy(peer, trusted_proxies) {
+        if let Some(forwarded) = headers.get("x-forwarded-for").and_then(|v| v.to_str().ok()) {
+            let first = forwarded.split(',').next().unwrap_or("").trim();
+            if !first.is_empty() {
+                return first.to_owned();
+            }
+        }
+        if let Some(real_ip) = headers.get("x-real-ip").and_then(|v| v.to_str().ok()) {
+            let trimmed = real_ip.trim();
+            if !trimmed.is_empty() {
+                return trimmed.to_owned();
+            }
+        }
+    }
+    peer.to_string()
+}
+
+/// Returns whether a request was made over HTTPS (direct or via trusted proxy).
+pub fn is_https(headers: &HeaderMap, peer: IpAddr, trusted_proxies: &[TrustedProxy]) -> bool {
+    if !is_trusted_proxy(peer, trusted_proxies) {
+        return false;
+    }
     if let Some(proto) = headers.get("x-forwarded-proto")
         && proto
             .to_str()

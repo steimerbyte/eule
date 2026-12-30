@@ -23,6 +23,7 @@ use tokio::task::JoinHandle;
 
 use crate::adapters::{HubMotionSink, MovieEventSinkImpl, StoreEventAdapter};
 use crate::error::ApiError;
+use crate::trusted_proxy::TrustedProxy;
 
 const MAINTENANCE_INTERVAL: Duration = Duration::from_secs(30);
 const BACKGROUND_STOP_TIMEOUT: Duration = Duration::from_secs(5);
@@ -49,6 +50,8 @@ pub struct HubConfig {
     pub port_base: u16,
     /// Stale reconciliation retry interval.
     pub retry_interval: Duration,
+    /// Reverse-proxy peers whose forwarded headers are honored.
+    pub trusted_proxies: Vec<TrustedProxy>,
 }
 
 impl HubConfig {

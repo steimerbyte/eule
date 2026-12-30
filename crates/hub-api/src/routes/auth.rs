@@ -1,6 +1,8 @@
 //! Setup, login, session, password and API-key endpoints.
 
-use axum::extract::State;
+use std::net::SocketAddr;
+
+use axum::extract::{ConnectInfo, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::Response;
 use hub_core::AuthSettingsUpdate;
@@ -8,7 +10,9 @@ use serde::Deserialize;
 use serde_json::json;
 
 use crate::error::ApiError;
-use crate::extract::{Auth, JsonBody, RequestAuth, clear_session_cookie, is_https, session_cookie};
+use crate::extract::{
+    Auth, JsonBody, RequestAuth, clear_session_cookie, client_ip, is_https, session_cookie,
+};
 use crate::reply::{json, ok, pure_ok};
 use crate::state::AppState;
 
@@ -58,6 +62,7 @@ pub async fn setup_status(State(state): State<AppState>) -> Result<Response, Api
 
 pub async fn setup_submit(
     State(state): State<AppState>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
     JsonBody(request): JsonBody<SetupRequest>,
 ) -> Result<Response, ApiError> {
@@ -66,35 +71,33 @@ pub async fn setup_submit(
         .complete_setup(&request.token, &request.username, &request.password)?;
     let body = grant.me_response(false);
     let mut response = ok(&body)?;
-    set_cookie(
-        &mut response,
-        &session_cookie(&grant.token, is_https(&headers)),
-    )?;
+    let secure = is_https(&headers, peer.ip(), &state.config.trusted_proxies);
+    set_cookie(&mut response, &session_cookie(&grant.token, secure))?;
     Ok(response)
 }
 
 pub async fn login(
     State(state): State<AppState>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
     JsonBody(request): JsonBody<LoginRequest>,
 ) -> Result<Response, ApiError> {
-    let client_ip = client_ip(&headers);
+    let client_ip = client_ip(&headers, peer.ip(), &state.config.trusted_proxies);
     let grant = state
         .auth
         .login(&request.username, &request.password, &client_ip)?;
     let setup_required = state.auth.setup_status()?.setup_required;
     let body = grant.me_response(setup_required);
     let mut response = ok(&body)?;
-    set_cookie(
-        &mut response,
-        &session_cookie(&grant.token, is_https(&headers)),
-    )?;
+    let secure = is_https(&headers, peer.ip(), &state.config.trusted_proxies);
+    set_cookie(&mut response, &session_cookie(&grant.token, secure))?;
     Ok(response)
 }
 
 pub async fn logout(
     State(state): State<AppState>,
     Auth(auth): Auth,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
     if auth.is_anonymous_admin() {
@@ -107,7 +110,8 @@ pub async fn logout(
         .ok_or_else(|| ApiError::unauthorized("not authenticated"))?;
     state.auth.logout(token)?;
     let mut response = pure_ok()?;
-    set_cookie(&mut response, &clear_session_cookie(is_https(&headers)))?;
+    let secure = is_https(&headers, peer.ip(), &state.config.trusted_proxies);
+    set_cookie(&mut response, &clear_session_cookie(secure))?;
     Ok(response)
 }
 
@@ -209,20 +213,4 @@ fn set_cookie(response: &mut Response, value: &str) -> Result<(), ApiError> {
         .headers_mut()
         .insert(header::SET_COOKIE, header_value);
     Ok(())
-}
-
-fn client_ip(headers: &HeaderMap) -> String {
-    if let Some(forwarded) = headers.get("x-forwarded-for").and_then(|v| v.to_str().ok()) {
-        let first = forwarded.split(',').next().unwrap_or("").trim();
-        if !first.is_empty() {
-            return first.to_owned();
-        }
-    }
-    headers
-        .get("x-real-ip")
-        .and_then(|v| v.to_str().ok())
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .unwrap_or("unknown")
-        .to_owned()
 }

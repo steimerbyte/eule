@@ -17,6 +17,8 @@ mod openapi;
 mod reply;
 mod routes;
 mod state;
+mod trusted_proxy;
 
 pub use routes::build_router;
 pub use state::{AppState, AppStateInner, HubConfig, SharedMedia, StartupError};
+pub use trusted_proxy::{TrustedProxy, parse_trusted_proxies};

@@ -84,6 +84,7 @@ needed:
 | `CAMERA_HUB_USTREAMER_BIN` | `$HOME/.local/bin/ustreamer` | ustreamer binary |
 | `CAMERA_HUB_FFMPEG_BIN` | `/usr/bin/ffmpeg` | ffmpeg binary |
 | `CAMERA_HUB_V4L2_CTL_BIN` | `v4l2-ctl` | v4l2-ctl binary |
+| `CAMERA_HUB_TRUSTED_PROXIES` | (empty) | Comma-separated IP/CIDR peers allowed to set `X-Forwarded-For`, `X-Real-IP`, `X-Forwarded-Proto` and `Forwarded` |
 
 Development run pointing at the working tree's `web/` and a scratch data dir:
 

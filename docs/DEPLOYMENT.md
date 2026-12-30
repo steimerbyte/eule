@@ -59,6 +59,7 @@ variables listed under [Commands](#commands).
 | `CAMERA_HUB_SETUP_TOKEN_PATH` | `$HOME/.local/share/camera-hub/setup-token` |
 | `CAMERA_HUB_USTREAMER_BIN` | `$HOME/.local/bin/ustreamer` |
 | `CAMERA_HUB_FFMPEG_BIN` | `/usr/bin/ffmpeg` |
+| `CAMERA_HUB_TRUSTED_PROXIES` | (empty; comma-separated IP/CIDR reverse-proxy allowlist) |
 
 The binary derives its `$HOME` defaults at runtime; the rendered unit sets the
 same paths explicitly. Application logs go to journald
