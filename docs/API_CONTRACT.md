@@ -395,11 +395,25 @@ Validation rules (`CameraConfig::validate`; all failures are `400`):
 
 #### Secret handling (redaction and preservation)
 
-- **Never returned**: `CameraPublic` replaces `source_password` with
-  `source_password_set` (bool), `notifications.email.password` with
-  `notifications.email.password_set`, `notifications.telegram.bot_token` with
+- **Never returned (admin or guest)**: `CameraPublic` replaces
+  `source_password` with `source_password_set` (bool),
+  `notifications.email.password` with `notifications.email.password_set`,
+  `notifications.telegram.bot_token` with
   `notifications.telegram.bot_token_set`, and `upload.password` with
-  `upload.password_set`. No other field is redacted.
+  `upload.password_set`.
+- **Guest redaction** (`GET /api/v1/cameras` and `GET /api/v1/cameras/{id}`
+  for non-admin roles): secret-bearing configuration fields are cleared to
+  `""` while keeping the `CameraPublic` JSON shape: `source_url`,
+  `source_username`, `source_extra`, `extra_motion_options`,
+  `notifications.webhook.url`, `notifications.webhook.body_template`, all
+  `notifications.shell.*` commands, `notifications.email`
+  `smtp_host`/`username`/`from`/`to`/`subject`, `upload.host`, `upload.url`,
+  `upload.path`, `upload.username` and each `actions.buttons[].command`.
+  URLs are not partially retained because secrets and tokens can appear in
+  path segments. Non-secret operational flags, `chat_id`/`thread_id`,
+  `*_set` booleans, `urls` and `state` are kept. Admin responses retain all
+  editable configuration values (password fields still replaced by
+  `*_set`).
 - **Updates** (`PUT /cameras/{id}` and `POST /cameras/{id}/notifications/test`
   config): empty/omitted secret fields preserve the stored secret; non-empty
   values replace it (`CameraConfig::preserve_secrets_from`). There is no
@@ -642,11 +656,13 @@ Response `200 {"ok":true}`.
 All responses use `CameraPublic` (camera config with redacted secrets, plus
 `urls` and `state`). `GET` endpoints are allowed for guests unless the camera
 is `admin_only`; mutations require admin and CSRF when cookie-authenticated.
+Guest responses are additionally guest-redacted as described in section 3.1;
+admin responses retain the editable camera configuration.
 
 ### `GET /api/v1/cameras`
 
 Response `200 {"cameras": [CameraPublic]}`. Guest listings omit admin-only
-cameras.
+cameras and return guest-redacted cameras.
 
 ### `POST /api/v1/cameras`
 
@@ -656,7 +672,8 @@ Starts capture when `enabled`.
 
 ### `GET /api/v1/cameras/{id}`
 
-Response `200` `CameraPublic`; `403` admin-only camera for guest; `404` unknown.
+Response `200` `CameraPublic` (guest-redacted for guests); `403` admin-only
+camera for guest; `404` unknown.
 
 ### `PUT /api/v1/cameras/{id}`
 

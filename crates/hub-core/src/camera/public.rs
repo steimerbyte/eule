@@ -110,6 +110,35 @@ impl CameraPublic {
             state,
         }
     }
+
+    /// Removes secret-bearing configuration values for guest responses.
+    ///
+    /// Admin responses keep these fields because the camera editor needs them;
+    /// guests only need the operational shape, URLs and metadata.
+    pub fn redact_for_guest(&mut self) {
+        self.source_url.clear();
+        self.source_username.clear();
+        self.source_extra.clear();
+        self.extra_motion_options.clear();
+        for button in &mut self.actions.buttons {
+            button.command.clear();
+        }
+        self.notifications.webhook.url.clear();
+        self.notifications.webhook.body_template.clear();
+        self.notifications.shell.event_start.clear();
+        self.notifications.shell.event_end.clear();
+        self.notifications.shell.picture_save.clear();
+        self.notifications.shell.movie_end.clear();
+        self.notifications.email.smtp_host.clear();
+        self.notifications.email.username.clear();
+        self.notifications.email.from.clear();
+        self.notifications.email.to.clear();
+        self.notifications.email.subject.clear();
+        self.upload.host.clear();
+        self.upload.url.clear();
+        self.upload.path.clear();
+        self.upload.username.clear();
+    }
 }
 
 /// Public webhook settings (no secrets to redact).

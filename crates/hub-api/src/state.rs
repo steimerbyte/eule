@@ -199,6 +199,15 @@ impl AppState {
         CameraPublic::from_config(config, state, CameraUrls::for_camera(config.id))
     }
 
+    /// Builds the public camera view, redacting guest-unsafe fields for non-admins.
+    pub async fn camera_public_for(&self, config: &CameraConfig, is_admin: bool) -> CameraPublic {
+        let mut public = self.camera_public(config).await;
+        if !is_admin {
+            public.redact_for_guest();
+        }
+        public
+    }
+
     /// Returns merged capture/motion/media state for a camera.
     pub async fn camera_state(&self, camera_id: u64) -> CameraState {
         let mut state = self.capture.state(camera_id).await;

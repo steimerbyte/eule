@@ -31,12 +31,13 @@ pub async fn list_cameras(
 ) -> Result<Response, ApiError> {
     auth.require_authenticated()?;
     let raw = state.store.list_cameras()?;
+    let is_admin = auth.is_admin();
     let mut cameras = Vec::with_capacity(raw.len());
     for camera in raw {
-        if !auth.is_admin() && camera.admin_only {
+        if !is_admin && camera.admin_only {
             continue;
         }
-        cameras.push(state.camera_public(&camera).await);
+        cameras.push(state.camera_public_for(&camera, is_admin).await);
     }
     ok(&json!({"cameras": cameras}))
 }
@@ -49,7 +50,7 @@ pub async fn get_camera(
     auth.require_authenticated()?;
     let id = parse_camera_id(&id_text)?;
     let camera = camera_for_read(&state, &auth, id)?;
-    ok(&state.camera_public(&camera).await)
+    ok(&state.camera_public_for(&camera, auth.is_admin()).await)
 }
 
 pub async fn create_camera(
