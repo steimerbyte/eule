@@ -1,13 +1,23 @@
 // Clean/zen view: full-viewport black stage with the camera image only, free zoom/pan,
-// snapshot fallback and an auto-fading restore HUD. Esc/F restores the normal UI.
+// snapshot fallback, an auto-fading restore HUD and an optional virtual/PTZ joystick panel.
+// Esc/F restores the normal UI; H locks/reveals the chrome.
 import { el, esc, loadImageWithRetry } from '../dom.js';
 import { icon } from '../icons.js';
+import { isAdmin as isAdminRole } from '../store.js';
+import { createJoystickPanel } from './ptz-joystick.js';
 
 const MIN_SCALE = 1;
 const MAX_SCALE = 8;
 const ZOOM_STEP = 1.25;
 const TOGGLE_SCALE = 2.5;
 const HUD_IDLE_MS = 2800;
+const TAP_MAX_MS = 350;
+const TAP_MOVE_PX = 8;
+const DOUBLE_TAP_MS = 340;
+const DOUBLE_TAP_DIST_PX = 44;
+const VIRTUAL_ZOOM_RATE = 1.6;
+const VIRTUAL_PAN_SPEED = 480;
+const MAX_INERTIA_SPEED = 4;
 
 let activeClose = null;
 
@@ -16,23 +26,32 @@ function clamp(value, min, max) {
 }
 
 /**
- * openCleanStage({ camera, streamUrl, snapshotUrl, unavailableReason, onExit })
+ * openCleanStage({ camera, streamUrl, snapshotUrl, unavailableReason, onExit, showJoystick })
  * Returns { close } and closes any previously open clean stage.
  */
-export function openCleanStage({ camera, streamUrl = '', snapshotUrl = '', unavailableReason = '', onExit = null } = {}) {
+export function openCleanStage({
+  camera,
+  streamUrl = '',
+  snapshotUrl = '',
+  unavailableReason = '',
+  onExit = null,
+  showJoystick = false,
+} = {}) {
   if (typeof activeClose === 'function') activeClose();
 
   const camName = camera?.name || `Kamera ${camera?.id ?? ''}`.trim();
+  const admin = isAdminRole();
   const opener = document.activeElement;
   const appRoot = document.getElementById('app');
   const prevAriaHidden = appRoot?.getAttribute('aria-hidden') ?? null;
   const compactTouch = window.matchMedia('(max-width: 720px), (pointer: coarse)').matches;
   const tipText = compactTouch
-    ? 'Ziehen zum Verschieben · Pinch oder Doppeltipp zum Zoomen · Tippen → UI einblenden'
-    : 'Ziehen zum Verschieben · Mausrad oder Pinch zum Zoomen · Doppelklick/-tap 100 %/250 % · Esc/F beendet';
+    ? 'Ziehen verschiebt · Pinch/Doppeltipp zoomt · Tippen → UI · H UI · J Joystick'
+    : 'Mausrad/Pinch zoomt · Ziehen verschiebt · Doppelklick 100 %/250 % · H UI · J Joystick · Esc/F beendet';
   const suppressedPortals = [];
 
   let destroyed = false;
+  let joystick = null;
   let scale = 1;
   let tx = 0;
   let ty = 0;
@@ -44,12 +63,14 @@ export function openCleanStage({ camera, streamUrl = '', snapshotUrl = '', unava
   let lastHudShow = 0;
   let lastPointerType = 'mouse';
   let lastTap = { time: 0, x: 0, y: 0 };
+  let uiLocked = false;
+  let inertiaRaf = null;
   const pointers = new Map();
   let drag = null;
   let pinch = null;
 
   const overlay = el(`
-    <div class="clean-stage" role="dialog" aria-modal="true" aria-label="Kamera ${esc(camName)} – freie Ansicht" tabindex="-1" data-clean-stage data-clean-source="stream" data-scale="1" data-tx="0" data-ty="0">
+    <div class="clean-stage" role="dialog" aria-modal="true" aria-label="Kamera ${esc(camName)} – freie Ansicht" tabindex="-1" data-clean-stage data-clean-source="stream" data-scale="1" data-tx="0" data-ty="0" data-ui-locked="false" data-joystick-mode="virtual" data-ptz-protocol="">
       <div class="clean-viewport" data-clean-viewport>
         <img class="clean-img is-hidden" alt="Live-Bild ${esc(camName)}" decoding="async" draggable="false">
         <div class="clean-placeholder" data-clean-placeholder hidden></div>
@@ -59,7 +80,10 @@ export function openCleanStage({ camera, streamUrl = '', snapshotUrl = '', unava
         <button type="button" class="clean-zoom-readout" data-clean-reset title="Zoom zurücksetzen (0)" aria-label="Zoom zurücksetzen">100 %</button>
         <button type="button" class="clean-hud-btn" data-clean-zoom-in aria-label="Vergrößern" title="Vergrößern (+)">${icon('plus')}</button>
         <span class="clean-hud-sep" aria-hidden="true"></span>
-        <button type="button" class="clean-hud-btn clean-exit" data-clean-exit title="${compactTouch ? 'Ansicht beenden' : 'Ansicht beenden – UI einblenden (Esc / F)'}" aria-label="Ansicht beenden">${icon('x')}<span>Beenden</span></button>
+        <button type="button" class="clean-hud-btn" data-clean-joystick-toggle aria-label="Joystick anzeigen (J)" title="Joystick anzeigen (J)" aria-pressed="false">${icon('joystick')}<span class="clean-hud-label">Joystick</span></button>
+        <button type="button" class="clean-hud-btn" data-clean-ui-toggle aria-label="UI ausblenden (H)" title="UI ausblenden (H)" aria-pressed="false">${icon('eyeOff')}<span class="clean-hud-label">UI ausblenden</span></button>
+        <span class="clean-hud-sep" aria-hidden="true"></span>
+        <button type="button" class="clean-hud-btn clean-exit" data-clean-exit title="${compactTouch ? 'Ansicht beenden' : 'Ansicht beenden – UI einblenden (Esc / F)'}" aria-label="Ansicht beenden">${icon('x')}<span class="clean-hud-label">Beenden</span></button>
       </div>
       <div class="clean-tip is-faded" data-clean-tip aria-hidden="true">${esc(tipText)}</div>
     </div>`);
@@ -70,6 +94,8 @@ export function openCleanStage({ camera, streamUrl = '', snapshotUrl = '', unava
   const hud = overlay.querySelector('[data-clean-hud]');
   const tip = overlay.querySelector('[data-clean-tip]');
   const zoomReadout = overlay.querySelector('[data-clean-reset]');
+  const joystickToggle = overlay.querySelector('[data-clean-joystick-toggle]');
+  const uiToggle = overlay.querySelector('[data-clean-ui-toggle]');
 
   // ---------- image source (MJPEG stream -> snapshot fallback -> placeholder) ----------
   function snapshotDimensions() {
@@ -149,6 +175,10 @@ export function openCleanStage({ camera, streamUrl = '', snapshotUrl = '', unava
     if (destroyed) return;
     img.classList.remove('is-hidden');
     placeholder.hidden = true;
+    if (scale > 1.001) {
+      clampPan();
+      applyTransform(false);
+    }
   });
   img.addEventListener('error', () => {
     if (destroyed) return;
@@ -166,6 +196,13 @@ export function openCleanStage({ camera, streamUrl = '', snapshotUrl = '', unava
   }
 
   // ---------- transform / zoom / pan ----------
+  function stopInertia() {
+    if (inertiaRaf !== null) {
+      cancelAnimationFrame(inertiaRaf);
+      inertiaRaf = null;
+    }
+  }
+
   function clampPan() {
     if (scale <= 1.0001) {
       scale = 1;
@@ -191,9 +228,12 @@ export function openCleanStage({ camera, streamUrl = '', snapshotUrl = '', unava
       img.classList.add('is-animating');
       clearTimeout(animTimer);
       animTimer = setTimeout(() => {
+        animTimer = null;
         if (!destroyed) img.classList.remove('is-animating');
       }, 200);
     } else {
+      clearTimeout(animTimer);
+      animTimer = null;
       img.classList.remove('is-animating');
     }
     img.style.transform = `translate3d(${tx.toFixed(2)}px, ${ty.toFixed(2)}px, 0) scale(${scale.toFixed(4)})`;
@@ -204,6 +244,7 @@ export function openCleanStage({ camera, streamUrl = '', snapshotUrl = '', unava
     overlay.dataset.tx = tx.toFixed(2);
     overlay.dataset.ty = ty.toFixed(2);
     viewport.classList.toggle('is-zoomed', scale > 1.001);
+    joystick?.refreshView();
   }
 
   function viewportCenter() {
@@ -212,6 +253,7 @@ export function openCleanStage({ camera, streamUrl = '', snapshotUrl = '', unava
   }
 
   function zoomAt(targetScale, clientX, clientY, animate = false) {
+    stopInertia();
     const next = clamp(targetScale, MIN_SCALE, MAX_SCALE);
     const rect = viewport.getBoundingClientRect();
     const cx = clientX - (rect.left + rect.width / 2);
@@ -225,6 +267,7 @@ export function openCleanStage({ camera, streamUrl = '', snapshotUrl = '', unava
   }
 
   function resetZoom(animate = true) {
+    stopInertia();
     scale = 1;
     tx = 0;
     ty = 0;
@@ -238,13 +281,109 @@ export function openCleanStage({ camera, streamUrl = '', snapshotUrl = '', unava
 
   function panBy(dx, dy) {
     if (scale <= 1.001) return;
+    stopInertia();
     tx += dx;
     ty += dy;
     clampPan();
     applyTransform(true);
   }
 
-  // ---------- HUD visibility ----------
+  function zoomStep(factor) {
+    const center = viewportCenter();
+    zoomAt(scale * factor, center.x, center.y, true);
+  }
+
+  function virtualDrive(x, y, dt) {
+    if (destroyed) return;
+    const step = clamp(dt, 0, 0.05);
+    if (step <= 0) return;
+    stopInertia();
+    if (animTimer) {
+      clearTimeout(animTimer);
+      animTimer = null;
+    }
+    img.classList.remove('is-animating');
+    let changed = false;
+    if (Math.abs(y) > 0.0001) {
+      const oldScale = scale;
+      const nextScale = clamp(scale * Math.exp(y * VIRTUAL_ZOOM_RATE * step), MIN_SCALE, MAX_SCALE);
+      if (nextScale !== scale) {
+        const factor = nextScale / oldScale;
+        tx *= factor;
+        ty *= factor;
+        scale = nextScale;
+        changed = true;
+      }
+    }
+    if (scale > 1.001 && Math.abs(x) > 0.0001) {
+      tx += x * VIRTUAL_PAN_SPEED * step;
+      changed = true;
+    }
+    if (!changed) return;
+    clampPan();
+    applyTransform(false);
+  }
+
+  function applyInertiaFrame(state, frameNow) {
+    if (destroyed) {
+      inertiaRaf = null;
+      return;
+    }
+    const frameDt = Math.min(50, Math.max(0, frameNow - state.lastFrame));
+    state.lastFrame = frameNow;
+    if (frameDt > 0) {
+      tx += state.vx * frameDt;
+      ty += state.vy * frameDt;
+      const proposedTx = tx;
+      const proposedTy = ty;
+      clampPan();
+      if (tx !== proposedTx) state.vx = 0;
+      if (ty !== proposedTy) state.vy = 0;
+      applyTransform(false);
+      const decay = Math.exp(-frameDt / 260);
+      state.vx *= decay;
+      state.vy *= decay;
+    }
+    if (Math.hypot(state.vx, state.vy) < 0.02 || (state.vx === 0 && state.vy === 0)) {
+      inertiaRaf = null;
+      return;
+    }
+    inertiaRaf = requestAnimationFrame((now) => applyInertiaFrame(state, now));
+  }
+
+  function startInertia(samples, now) {
+    if (scale <= 1.001 || samples.length < 2) return;
+    const recent = samples.filter((sample) => now - sample.t <= 120);
+    if (recent.length < 2) return;
+    const first = recent[0];
+    const last = recent[recent.length - 1];
+    const dt = last.t - first.t;
+    if (dt < 5) return;
+    let vx = (last.x - first.x) / dt;
+    let vy = (last.y - first.y) / dt;
+    const speed = Math.hypot(vx, vy);
+    if (speed < 0.05) return;
+    if (speed > MAX_INERTIA_SPEED) {
+      vx = (vx / speed) * MAX_INERTIA_SPEED;
+      vy = (vy / speed) * MAX_INERTIA_SPEED;
+    }
+    stopInertia();
+    inertiaRaf = requestAnimationFrame((frameNow) => applyInertiaFrame({
+      vx,
+      vy,
+      lastFrame: frameNow,
+    }, frameNow));
+  }
+
+  function recordDragSample(dragState, x, y, now) {
+    dragState.samples.push({ t: now, x, y });
+    while (dragState.samples.length > 2 && now - dragState.samples[0].t > 120) {
+      dragState.samples.shift();
+    }
+    if (dragState.samples.length > 12) dragState.samples.shift();
+  }
+
+  // ---------- HUD visibility & lock ----------
   function setHudVisible(visible) {
     hud.classList.toggle('is-faded', !visible);
     tip.classList.toggle('is-faded', !visible);
@@ -252,8 +391,10 @@ export function openCleanStage({ camera, streamUrl = '', snapshotUrl = '', unava
 
   function scheduleHudFade(delay = HUD_IDLE_MS) {
     clearTimeout(hudTimer);
+    if (uiLocked) return;
     hudTimer = setTimeout(() => {
-      if (destroyed) return;
+      hudTimer = null;
+      if (destroyed || uiLocked) return;
       if (hud.matches(':hover') || hud.contains(document.activeElement)) {
         scheduleHudFade(1200);
         return;
@@ -263,53 +404,143 @@ export function openCleanStage({ camera, streamUrl = '', snapshotUrl = '', unava
   }
 
   function showHud() {
-    if (destroyed) return;
+    if (destroyed || uiLocked) return;
     setHudVisible(true);
     scheduleHudFade();
   }
 
-  hud.addEventListener('pointerenter', () => {
-    clearTimeout(hudTimer);
-    setHudVisible(true);
-  });
-  hud.addEventListener('pointerleave', () => scheduleHudFade(900));
-  hud.addEventListener('focusin', () => {
-    clearTimeout(hudTimer);
-    setHudVisible(true);
-  });
-  hud.addEventListener('focusout', () => scheduleHudFade(1500));
+  function updateUiToggle() {
+    uiToggle.innerHTML = `${icon(uiLocked ? 'eye' : 'eyeOff')}<span class="clean-hud-label">${uiLocked ? 'UI anzeigen' : 'UI ausblenden'}</span>`;
+    uiToggle.setAttribute('aria-pressed', String(uiLocked));
+    const label = uiLocked ? 'UI anzeigen (H)' : 'UI ausblenden (H)';
+    uiToggle.setAttribute('aria-label', label);
+    uiToggle.title = label;
+  }
 
-  // ---------- wheel zoom ----------
+  function setUiLocked(locked) {
+    if (destroyed) return;
+    const next = Boolean(locked);
+    if (uiLocked === next) return;
+    uiLocked = next;
+    overlay.classList.toggle('is-ui-locked', uiLocked);
+    overlay.dataset.uiLocked = String(uiLocked);
+    hud.inert = uiLocked;
+    tip.inert = uiLocked;
+    if (uiLocked) {
+      hud.setAttribute('aria-hidden', 'true');
+      clearTimeout(hudTimer);
+      hudTimer = null;
+      setHudVisible(false);
+      joystick?.setSuspended(true);
+      if (overlay.contains(document.activeElement) && document.activeElement !== overlay) {
+        overlay.focus({ preventScroll: true });
+      }
+    } else {
+      hud.removeAttribute('aria-hidden');
+      joystick?.setSuspended(false);
+      showHud();
+    }
+    updateUiToggle();
+  }
+
+  function toggleUiLock() {
+    if (uiLocked) setUiLocked(false);
+    else setUiLocked(true);
+  }
+
+  function updateJoystickToggle() {
+    const open = Boolean(joystick?.isOpen());
+    joystickToggle.setAttribute('aria-pressed', String(open));
+    const label = open ? 'Joystick ausblenden (J)' : 'Joystick anzeigen (J)';
+    joystickToggle.setAttribute('aria-label', label);
+    joystickToggle.title = label;
+  }
+
+  function setJoystickOpen(next) {
+    if (!joystick) return;
+    const target = Boolean(next);
+    if (target && uiLocked) setUiLocked(false);
+    joystick.setOpen(target);
+    updateJoystickToggle();
+    if (target) showHud();
+  }
+
+  function toggleJoystick() {
+    if (!joystick) return;
+    setJoystickOpen(!joystick.isOpen());
+  }
+
+  function handleJoystickMode(info) {
+    overlay.dataset.joystickMode = info.mode;
+    overlay.dataset.ptzProtocol = info.protocol || '';
+    overlay.dataset.ptzError = info.error ? '1' : '0';
+  }
+
+  hud.addEventListener('pointerenter', () => {
+    if (uiLocked) return;
+    clearTimeout(hudTimer);
+    hudTimer = null;
+    setHudVisible(true);
+  });
+  hud.addEventListener('pointerleave', () => {
+    if (!uiLocked) scheduleHudFade(900);
+  });
+  hud.addEventListener('focusin', () => {
+    if (uiLocked) return;
+    clearTimeout(hudTimer);
+    hudTimer = null;
+    setHudVisible(true);
+  });
+  hud.addEventListener('focusout', () => {
+    if (!uiLocked) scheduleHudFade(1500);
+  });
+
+  // ---------- wheel zoom (normalized deltaMode, Ctrl+wheel included) ----------
   function onWheel(event) {
     event.preventDefault();
-    const factor = Math.exp(-event.deltaY * (event.deltaMode === 1 ? 0.04 : 0.0015));
+    const unit = event.deltaMode === 1 ? 16
+      : event.deltaMode === 2 ? (viewport.clientHeight || window.innerHeight)
+        : 1;
+    const delta = clamp(event.deltaY * unit, -600, 600);
+    const factor = clamp(Math.exp(-delta * 0.0015), 0.35, 2.8);
     zoomAt(scale * factor, event.clientX, event.clientY, false);
-    showHud();
+    if (!uiLocked) showHud();
   }
   viewport.addEventListener('wheel', onWheel, { passive: false });
 
-  // ---------- pointer pan / pinch / double tap ----------
+  // ---------- pointer pan / pinch / double tap / inertia ----------
   function onPointerDown(event) {
+    if (!event.isTrusted) return;
     if (event.pointerType === 'mouse' && event.button !== 0) return;
     lastPointerType = event.pointerType || 'mouse';
     event.preventDefault();
+    stopInertia();
     try { viewport.setPointerCapture(event.pointerId); } catch { /* ignore */ }
+    const now = performance.now();
     pointers.set(event.pointerId, {
       x: event.clientX,
       y: event.clientY,
       startX: event.clientX,
       startY: event.clientY,
-      startT: performance.now(),
+      startT: now,
       moved: false,
     });
-    showHud();
     if (pointers.size === 1) {
-      drag = { x: event.clientX, y: event.clientY, tx, ty };
+      drag = {
+        pointerId: event.pointerId,
+        x: event.clientX,
+        y: event.clientY,
+        tx,
+        ty,
+        samples: [{ t: now, x: event.clientX, y: event.clientY }],
+      };
       pinch = null;
       viewport.classList.add('is-dragging');
       img.classList.remove('is-animating');
     } else if (pointers.size === 2) {
       const [a, b] = [...pointers.values()];
+      a.moved = true;
+      b.moved = true;
       drag = null;
       pinch = {
         dist: Math.hypot(a.x - b.x, a.y - b.y) || 1,
@@ -319,18 +550,25 @@ export function openCleanStage({ camera, streamUrl = '', snapshotUrl = '', unava
         cx: (a.x + b.x) / 2,
         cy: (a.y + b.y) / 2,
       };
+      viewport.classList.remove('is-dragging');
+      img.classList.remove('is-animating');
+      lastTap = { time: 0, x: 0, y: 0 };
     }
+    if (!uiLocked) showHud();
   }
 
   function onPointerMove(event) {
+    if (!event.isTrusted) return;
     const p = pointers.get(event.pointerId);
     if (!p) return;
+    const now = performance.now();
     p.x = event.clientX;
     p.y = event.clientY;
-    if (Math.hypot(event.clientX - p.startX, event.clientY - p.startY) > 8) p.moved = true;
+    if (Math.hypot(event.clientX - p.startX, event.clientY - p.startY) > TAP_MOVE_PX) p.moved = true;
 
-    if (pointers.size === 1 && drag) {
-      if (scale > 1.001) {
+    if (pointers.size === 1 && drag && drag.pointerId === event.pointerId) {
+      if (p.moved && scale > 1.001) {
+        recordDragSample(drag, event.clientX, event.clientY, now);
         tx = drag.tx + (event.clientX - drag.x);
         ty = drag.ty + (event.clientY - drag.y);
         clampPan();
@@ -357,33 +595,63 @@ export function openCleanStage({ camera, streamUrl = '', snapshotUrl = '', unava
   }
 
   function onPointerEnd(event) {
+    if (!event.isTrusted) return;
     const p = pointers.get(event.pointerId);
     if (!p) return;
+    const now = performance.now();
+    if (typeof event.clientX === 'number' && typeof event.clientY === 'number') {
+      p.x = event.clientX;
+      p.y = event.clientY;
+    }
     pointers.delete(event.pointerId);
     try { viewport.releasePointerCapture(event.pointerId); } catch { /* ignore */ }
     if (pointers.size === 0) {
       viewport.classList.remove('is-dragging');
+      const activeDrag = drag;
+      const wasDrag = Boolean(activeDrag) && p.moved;
+      if (wasDrag && event.type === 'pointerup' && activeDrag) {
+        recordDragSample(activeDrag, event.clientX, event.clientY, now);
+      }
+      const samples = activeDrag?.samples || [];
       drag = null;
       pinch = null;
-      const duration = performance.now() - p.startT;
-      const wasTap = !p.moved && duration < 300 && event.type === 'pointerup';
-      if (wasTap && lastPointerType !== 'mouse') {
-        const now = performance.now();
-        const isDoubleTap = now - lastTap.time < 340 && Math.hypot(event.clientX - lastTap.x, event.clientY - lastTap.y) < 44;
-        if (isDoubleTap) {
-          lastTap = { time: 0, x: 0, y: 0 };
-          toggleZoomAt(event.clientX, event.clientY);
+      const duration = now - p.startT;
+      const wasTap = !p.moved && duration < TAP_MAX_MS && event.type === 'pointerup';
+      if (wasTap) {
+        if (uiLocked) {
+          setUiLocked(false);
+        } else if (lastPointerType !== 'mouse') {
+          const isDoubleTap = now - lastTap.time < DOUBLE_TAP_MS
+            && Math.hypot(event.clientX - lastTap.x, event.clientY - lastTap.y) < DOUBLE_TAP_DIST_PX;
+          if (isDoubleTap) {
+            lastTap = { time: 0, x: 0, y: 0 };
+            toggleZoomAt(event.clientX, event.clientY);
+          } else {
+            lastTap = { time: now, x: event.clientX, y: event.clientY };
+            showHud();
+          }
         } else {
-          lastTap = { time: now, x: event.clientX, y: event.clientY };
+          lastTap = { time: 0, x: 0, y: 0 };
           showHud();
         }
-      } else if (wasTap) {
-        showHud();
+      } else {
+        if (wasDrag && event.type === 'pointerup') startInertia(samples, now);
+        lastTap = { time: 0, x: 0, y: 0 };
+        if (!uiLocked) showHud();
       }
     } else if (pointers.size === 1) {
-      const [only] = [...pointers.values()];
-      drag = { x: only.x, y: only.y, tx, ty };
+      const [[remainingId, only]] = [...pointers.entries()];
+      drag = {
+        pointerId: remainingId,
+        x: only.x,
+        y: only.y,
+        tx,
+        ty,
+        samples: [{ t: now, x: only.x, y: only.y }],
+      };
       pinch = null;
+      viewport.classList.add('is-dragging');
+      img.classList.remove('is-animating');
     }
   }
 
@@ -398,10 +666,20 @@ export function openCleanStage({ camera, streamUrl = '', snapshotUrl = '', unava
     showHud();
   });
   viewport.addEventListener('dragstart', (event) => event.preventDefault());
+  viewport.addEventListener('touchmove', (event) => event.preventDefault(), { passive: false });
 
-  // Reveal HUD on pointer movement anywhere on the stage (auto-fades again).
+  function preventGesture(event) {
+    event.preventDefault();
+  }
+  for (const type of ['gesturestart', 'gesturechange', 'gestureend']) {
+    overlay.addEventListener(type, preventGesture, { passive: false });
+  }
+
+  // Reveal HUD on pointer movement anywhere on the stage (never while UI is locked).
   overlay.addEventListener('pointermove', (event) => {
+    if (!event.isTrusted || uiLocked) return;
     if (event.pointerType === 'touch') return;
+    if (event.target instanceof Element && event.target.closest('[data-clean-hud], [data-joystick-panel]')) return;
     const now = performance.now();
     if (now - lastHudShow > 120) {
       lastHudShow = now;
@@ -409,21 +687,70 @@ export function openCleanStage({ camera, streamUrl = '', snapshotUrl = '', unava
     }
   }, { passive: true });
   overlay.addEventListener('pointerdown', (event) => {
-    if (event.pointerType === 'touch') showHud();
+    if (!event.isTrusted || uiLocked) return;
+    if (event.pointerType === 'touch'
+      && !(event.target instanceof Element && event.target.closest('[data-clean-hud], [data-joystick-panel]'))) {
+      showHud();
+    }
   }, { passive: true });
 
   // ---------- keyboard ----------
+  function isTextTarget(target) {
+    return target instanceof Element
+      && ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName);
+  }
+
   function onKeyDown(event) {
     if (event.ctrlKey || event.metaKey || event.altKey) return;
     const key = event.key;
-    const handled = ['Escape', 'f', 'F', '+', '=', '-', '_', '0', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(key);
-    if (!handled) return;
-    event.preventDefault();
-    event.stopPropagation();
+    const target = event.target instanceof Element ? event.target : null;
+    if (isTextTarget(target)) return;
+    const inPanel = Boolean(target && target.closest('[data-joystick-panel]'));
+
     if (key === 'Escape' || key === 'f' || key === 'F') {
+      event.preventDefault();
+      event.stopPropagation();
       close();
       return;
     }
+    if (key === 'h' || key === 'H') {
+      event.preventDefault();
+      event.stopPropagation();
+      toggleUiLock();
+      return;
+    }
+    if (key === 'j' || key === 'J') {
+      event.preventDefault();
+      event.stopPropagation();
+      if (uiLocked) setUiLocked(false);
+      toggleJoystick();
+      return;
+    }
+    if (key === 'e' || key === 'E') {
+      if (uiLocked) {
+        event.preventDefault();
+        event.stopPropagation();
+        setUiLocked(false);
+      } else if (!inPanel) {
+        event.preventDefault();
+        event.stopPropagation();
+        showHud();
+      }
+      return;
+    }
+    if (key === 'Enter' && uiLocked) {
+      if (!inPanel) {
+        event.preventDefault();
+        event.stopPropagation();
+        setUiLocked(false);
+      }
+      return;
+    }
+    if (inPanel) return;
+    const handled = ['+', '=', '-', '_', '0', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(key);
+    if (!handled) return;
+    event.preventDefault();
+    event.stopPropagation();
     showHud();
     const center = viewportCenter();
     if (key === '+' || key === '=') {
@@ -446,7 +773,7 @@ export function openCleanStage({ camera, streamUrl = '', snapshotUrl = '', unava
 
   hud.addEventListener('click', (event) => {
     const btn = event.target instanceof Element ? event.target.closest('button') : null;
-    if (!btn) return;
+    if (!btn || uiLocked) return;
     const center = viewportCenter();
     if (btn.hasAttribute('data-clean-exit')) {
       close();
@@ -459,14 +786,38 @@ export function openCleanStage({ camera, streamUrl = '', snapshotUrl = '', unava
     } else if (btn.hasAttribute('data-clean-reset')) {
       resetZoom(true);
       showHud();
+    } else if (btn.hasAttribute('data-clean-joystick-toggle')) {
+      toggleJoystick();
+    } else if (btn.hasAttribute('data-clean-ui-toggle')) {
+      setUiLocked(true);
     }
   });
 
   function onResize() {
+    stopInertia();
     clampPan();
     applyTransform(false);
   }
   window.addEventListener('resize', onResize);
+  window.visualViewport?.addEventListener('resize', onResize);
+
+  // ---------- joystick panel ----------
+  joystick = createJoystickPanel({
+    camera,
+    isAdmin: admin,
+    controls: {
+      getScale: () => scale,
+      isAtRest: () => scale <= 1.001 && Math.abs(tx) < 0.5 && Math.abs(ty) < 0.5,
+      panBy,
+      zoomStep,
+      resetView: () => resetZoom(true),
+      virtualDrive,
+    },
+    onModeChange: handleJoystickMode,
+  });
+  overlay.appendChild(joystick.element);
+  updateJoystickToggle();
+  updateUiToggle();
 
   function suppressBodyPortals() {
     for (const node of document.querySelectorAll('body > *')) {
@@ -500,13 +851,20 @@ export function openCleanStage({ camera, streamUrl = '', snapshotUrl = '', unava
   function close() {
     if (destroyed) return;
     destroyed = true;
+    stopInertia();
     clearTimeout(hudTimer);
+    hudTimer = null;
     clearTimeout(animTimer);
+    animTimer = null;
     clearInterval(snapshotTimer);
+    snapshotTimer = null;
     snapshotRetry?.cancel();
     snapshotRetry = null;
+    joystick?.destroy();
+    joystick = null;
     document.removeEventListener('keydown', onKeyDown, true);
     window.removeEventListener('resize', onResize);
+    window.visualViewport?.removeEventListener('resize', onResize);
     img.removeAttribute('src');
     overlay.remove();
     document.documentElement.classList.remove('clean-mode');
@@ -530,6 +888,10 @@ export function openCleanStage({ camera, streamUrl = '', snapshotUrl = '', unava
   document.body.appendChild(overlay);
   suppressBodyPortals();
   activeClose = close;
+  if (showJoystick) {
+    joystick.setOpen(true);
+    updateJoystickToggle();
+  }
   applyTransform(false);
   overlay.focus({ preventScroll: true });
   requestAnimationFrame(() => {

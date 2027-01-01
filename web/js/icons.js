@@ -83,6 +83,8 @@ const PATHS = {
   loader: '<path d="M12 2v4M12 18v4M4.9 4.9l2.8 2.8M16.3 16.3l2.8 2.8M2 12h4M18 12h4M4.9 19.1l2.8-2.8M16.3 7.7l2.8-2.8"/>',
   folderOpen: '<path d="M3 7a2 2 0 0 1 2-2h4l2.2 2.5H19a2 2 0 0 1 2 2V18a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/><path d="M3 12h18"/>',
   fileText: '<path d="M14 2.5H6.5a2 2 0 0 0-2 2v15a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2V8Z"/><path d="M14 2.5V8h5.5M8.5 12.5h7M8.5 16.5h7"/>',
+  joystick: '<circle cx="12" cy="5.5" r="2.8"/><path d="M12 8.3V15"/><path d="M7.2 20h9.6a2 2 0 0 0 2-2.2c-.4-2-3-3.3-6.8-3.3s-6.4 1.3-6.8 3.3A2 2 0 0 0 7.2 20Z"/>',
+  center: '<circle cx="12" cy="12" r="6.5"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/><circle cx="12" cy="12" r="1.5" fill="currentColor" stroke="none"/>',
 };
 
 export function icon(name, className = '') {

@@ -795,13 +795,13 @@ html.clean-mode body > :not(#app):not(.clean-stage):not(script):not(style):not(l
 .clean-hud {
   position: fixed;
   top: max(14px, env(safe-area-inset-top, 0px));
-  right: 14px;
-  z-index: 2;
+  right: max(14px, env(safe-area-inset-right, 0px));
+  z-index: 5;
   display: flex; align-items: center; gap: 2px;
   padding: 4px;
   max-width: calc(100vw - 24px);
-  border-radius: 999px;
-  background: rgba(10, 14, 21, 0.78);
+  border-radius: var(--radius-pill);
+  background: rgba(10, 14, 21, 0.82);
   border: 1px solid rgba(156, 200, 255, 0.24);
   box-shadow: 0 10px 34px rgba(0, 0, 0, 0.55);
   backdrop-filter: blur(14px);
@@ -813,18 +813,20 @@ html.clean-mode body > :not(#app):not(.clean-stage):not(script):not(style):not(l
   display: inline-flex; align-items: center; justify-content: center; gap: 6px;
   min-width: 44px; min-height: 44px;
   padding: 0 12px;
-  border: 1px solid transparent; border-radius: 999px;
+  border: 1px solid transparent; border-radius: var(--radius-pill);
   background: transparent; color: var(--text-soft);
   font-size: var(--text-sm); font-weight: 550; white-space: nowrap;
   transition: background var(--transition-fast), color var(--transition-fast), border-color var(--transition-fast);
 }
 .clean-hud-btn svg { width: 18px; height: 18px; }
 .clean-hud-btn:hover, .clean-hud-btn:focus-visible { background: rgba(255, 255, 255, 0.08); color: var(--text); }
+.clean-hud-btn[aria-pressed="true"] { background: rgba(156, 200, 255, 0.18); border-color: rgba(156, 200, 255, 0.38); color: var(--text); }
+.clean-hud-label { pointer-events: none; }
 .clean-zoom-readout {
   appearance: none;
   min-width: 64px; min-height: 44px;
   padding: 0 8px;
-  border: 0; border-radius: 999px;
+  border: 0; border-radius: var(--radius-pill);
   background: transparent; color: var(--accent);
   font-size: var(--text-sm); font-weight: 650; font-variant-numeric: tabular-nums;
 }
@@ -837,10 +839,11 @@ html.clean-mode body > :not(#app):not(.clean-stage):not(script):not(style):not(l
   left: 50%;
   bottom: max(16px, env(safe-area-inset-bottom, 0px));
   transform: translateX(-50%);
-  z-index: 2;
+  z-index: 3;
+  width: max-content;
   max-width: calc(100vw - 24px);
   padding: 8px 14px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: rgba(10, 14, 21, 0.66);
   border: 1px solid rgba(255, 255, 255, 0.08);
   color: var(--muted);
@@ -851,9 +854,149 @@ html.clean-mode body > :not(#app):not(.clean-stage):not(script):not(style):not(l
   backdrop-filter: blur(10px);
   transition: opacity 260ms var(--ease), transform 260ms var(--ease);
 }
-.clean-tip.is-faded { opacity: 0; transform: translate(-50%, 6px); }
-@media (max-width: 520px) {
-  .clean-hud { top: max(10px, env(safe-area-inset-top, 0px)); right: 10px; }
-  .clean-hud-btn { padding: 0 10px; }
+.clean-tip.is-faded { opacity: 0; pointer-events: none; transform: translate(-50%, 6px); }
+
+/* Zen lock: chrome fades out, stops intercepting pointer events and leaves the tab order. */
+.clean-stage.is-ui-locked .clean-hud,
+.clean-stage.is-ui-locked .clean-tip,
+.clean-stage.is-ui-locked .clean-joystick {
+  opacity: 0;
+  pointer-events: none;
+  visibility: hidden;
+  transition: opacity 260ms var(--ease), transform 260ms var(--ease), visibility 0s linear 260ms;
+}
+
+/* ---------- On-screen joystick panel ---------- */
+.clean-joystick {
+  position: fixed;
+  right: max(14px, env(safe-area-inset-right, 0px));
+  bottom: calc(72px + env(safe-area-inset-bottom, 0px));
+  z-index: 4;
+  width: 236px;
+  max-width: calc(100vw - 24px);
+  max-height: calc(100vh - 96px - env(safe-area-inset-top, 0px));
+  max-height: calc(100dvh - 96px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  display: flex; flex-direction: column; gap: 10px;
+  padding: 12px;
+  border-radius: var(--radius-lg);
+  background: rgba(10, 14, 21, 0.88);
+  border: 1px solid rgba(156, 200, 255, 0.24);
+  box-shadow: 0 16px 44px rgba(0, 0, 0, 0.6);
+  backdrop-filter: blur(14px);
+  color: var(--text);
+  touch-action: manipulation;
+  transition: opacity 260ms var(--ease), transform 260ms var(--ease);
+}
+.clean-joystick[hidden] { display: none !important; }
+.joy-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 22px; }
+.joy-mode-badge {
+  display: inline-flex; align-items: center; gap: 6px;
+  font-size: var(--text-xs); font-weight: 650; line-height: 1.3;
+  color: var(--accent);
+}
+.clean-joystick[data-joystick-mode="ptz"] .joy-mode-badge { color: var(--success); }
+.clean-joystick[data-joystick-mode="detecting"] .joy-mode-badge { color: var(--motion); }
+.joy-spinner {
+  width: 12px; height: 12px; flex: 0 0 12px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 180, 84, 0.3);
+  border-top-color: var(--motion);
+  animation: joy-spin 800ms linear infinite;
+}
+.joy-spinner[hidden] { display: none; }
+@keyframes joy-spin { to { transform: rotate(360deg); } }
+.joy-hint { font-size: 0.7rem; line-height: 1.35; color: var(--muted); }
+.joy-note { font-size: 0.7rem; line-height: 1.35; color: var(--text-soft); }
+.joy-error {
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid rgba(255, 123, 123, 0.35);
+  background: var(--danger-soft);
+  color: var(--danger);
+  font-size: 0.72rem; line-height: 1.35;
+}
+.joy-pad-wrap { display: flex; justify-content: center; }
+.joy-pad {
+  position: relative;
+  width: 148px; height: 148px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  border: 1px solid rgba(156, 200, 255, 0.28);
+  background: radial-gradient(circle at 50% 50%, rgba(91, 156, 240, 0.16), rgba(10, 14, 21, 0.6) 72%);
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: grab;
+}
+.joy-pad::before, .joy-pad::after {
+  content: "";
+  position: absolute;
+  background: rgba(255, 255, 255, 0.08);
+  pointer-events: none;
+}
+.joy-pad::before { left: 14px; right: 14px; top: 50%; height: 1px; }
+.joy-pad::after { top: 14px; bottom: 14px; left: 50%; width: 1px; }
+.joy-pad.is-active { cursor: grabbing; border-color: rgba(156, 200, 255, 0.55); }
+.joy-pad:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.joy-knob {
+  position: absolute; left: 50%; top: 50%;
+  width: 52px; height: 52px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 38% 32%, #cfe4ff, var(--accent-fill) 62%, #2c5c9c);
+  border: 2px solid rgba(255, 255, 255, 0.5);
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(8, 11, 16, 0.4);
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  will-change: transform;
+}
+.joy-pad.is-springing .joy-knob { transition: transform 160ms var(--ease); }
+.joy-controls { display: flex; align-items: center; justify-content: center; gap: 12px; }
+.joy-dpad { display: grid; grid-template-columns: repeat(3, 44px); grid-template-rows: repeat(3, 44px); gap: 2px; }
+.joy-up { grid-column: 2; grid-row: 1; }
+.joy-left { grid-column: 1; grid-row: 2; }
+.joy-reset { grid-column: 2; grid-row: 2; color: var(--accent); }
+.joy-right { grid-column: 3; grid-row: 2; }
+.joy-down { grid-column: 2; grid-row: 3; }
+.joy-zoom { display: flex; flex-direction: column; gap: 2px; }
+.joy-btn {
+  appearance: none;
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 44px; height: 44px;
+  padding: 0;
+  border-radius: var(--radius-md);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--text-soft);
+  touch-action: manipulation;
+  transition: background var(--transition-fast), color var(--transition-fast), border-color var(--transition-fast), opacity var(--transition-fast);
+}
+.joy-btn svg { width: 18px; height: 18px; }
+.joy-btn:hover:not(:disabled), .joy-btn:focus-visible { background: var(--surface-3); color: var(--text); border-color: var(--border-accent); }
+.joy-btn:active:not(:disabled), .joy-btn.is-active:not(:disabled) { background: var(--accent-soft); color: var(--accent); border-color: var(--border-accent); }
+.joy-btn[disabled] { opacity: 0.35; cursor: not-allowed; }
+.joy-status { min-height: 1em; font-size: 0.7rem; line-height: 1.3; color: var(--success); text-align: center; }
+.joy-status:empty { display: none; }
+
+@media (max-width: 720px) {
+  .clean-hud { top: max(10px, env(safe-area-inset-top, 0px)); right: max(10px, env(safe-area-inset-right, 0px)); padding: 3px; gap: 0; }
+  .clean-hud-btn { width: 44px; padding: 0; }
+  .clean-hud-label { display: none; }
+  .clean-zoom-readout { min-width: 54px; padding: 0 4px; }
+  .clean-hud-sep { margin: 0 1px; }
   .clean-tip { font-size: 11px; padding: 7px 12px; }
+}
+@media (max-width: 520px) {
+  .clean-joystick {
+    right: max(10px, env(safe-area-inset-right, 0px));
+    bottom: calc(78px + env(safe-area-inset-bottom, 0px));
+    width: 220px;
+    padding: 10px;
+    gap: 8px;
+  }
+  .joy-pad { width: 126px; height: 126px; }
+  .joy-knob { width: 46px; height: 46px; }
+  .joy-controls { gap: 8px; }
+  .joy-status { font-size: 0.68rem; }
 }

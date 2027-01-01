@@ -86,7 +86,7 @@ function tileActionsHtml(cam, isAdmin) {
       buttons.push(`<button type="button" class="tile-action" data-tile-action="custom:${esc(action.id)}" title="${esc(label)}" aria-label="Aktion: ${esc(label)}">${icon('zap')}</button>`);
     }
   }
-  buttons.push(`<button type="button" class="tile-action" data-tile-action="clean" title="UI ausblenden – freies Zoomen" aria-label="UI ausblenden – freies Zoomen">${icon('eyeOff')}</button>`);
+  buttons.push(`<button type="button" class="tile-action" data-tile-action="clean" title="UI ausblenden – freies Zoomen, Verschieben & Joystick" aria-label="UI ausblenden – freies Zoomen, Verschieben & Joystick">${icon('eyeOff')}</button>`);
   buttons.push(`<button type="button" class="tile-action" data-tile-action="fullscreen" title="Vollbild" aria-label="Vollbild anzeigen">${icon('maximize')}</button>`);
   if (isAdmin) {
     buttons.push(`<a class="tile-action" href="/cameras/${encodeURIComponent(cam.id)}/general" title="Kamera-Einstellungen" aria-label="Einstellungen von ${esc(cam.name || cam.id)}">${icon('settings')}</a>`);
@@ -454,7 +454,7 @@ function liveToolbarHtml() {
       </div>
       <div class="toolbar-group">
         <span class="text-xs muted" data-live-status aria-live="polite">Aktualisiere …</span>
-        <button type="button" class="btn btn-sm" data-action="clean-view" title="UI ausblenden – freies Zoomen auf das Kamerabild">${icon('eyeOff')}<span>UI ausblenden</span></button>
+        <button type="button" class="btn btn-sm" data-action="clean-view" title="UI ausblenden – freies Zoomen, Verschieben und Joystick">${icon('eyeOff')}<span>UI ausblenden</span></button>
       </div>
     </div>`;
 }
@@ -502,7 +502,7 @@ export async function render(ctx) {
   let pollTimer = null;
   let destroyed = false;
 
-  function openCleanForCam(cam) {
+  function openCleanForCam(cam, { showJoystick = false } = {}) {
     if (!cam || cam.id === undefined || cam.id === null) return;
     const s = stateOf(cam);
     let reason = '';
@@ -513,6 +513,7 @@ export async function render(ctx) {
       streamUrl: streamUrlFor(cam),
       snapshotUrl: cam?.urls?.snapshot_url || cam?.urls?.snapshot || `/api/v1/cameras/${encodeURIComponent(cam.id)}/snapshot.jpg`,
       unavailableReason: reason,
+      showJoystick,
     });
   }
 
@@ -634,7 +635,8 @@ export async function render(ctx) {
       if (s.paused) buttons.push(`<button type="button" class="btn" data-single-action="resume">${icon('play')}<span>Erkennung fortsetzen</span></button>`);
       else buttons.push(`<button type="button" class="btn" data-single-action="pause">${icon('pause')}<span>Erkennung pausieren</span></button>`);
       buttons.push(`<button type="button" class="btn" data-single-action="fullscreen">${icon('maximize')}<span>Vollbild</span></button>`);
-      buttons.push(`<button type="button" class="btn" data-single-action="clean-view" title="UI ausblenden – freies Zoomen auf das Kamerabild">${icon('eyeOff')}<span>UI ausblenden</span></button>`);
+      buttons.push(`<button type="button" class="btn" data-single-action="clean-view" title="UI ausblenden – freies Zoomen und Verschieben">${icon('eyeOff')}<span>UI ausblenden</span></button>`);
+      buttons.push(`<button type="button" class="btn" data-single-action="joystick" title="Joystick – virtuelles Verschieben/Zoomen oder PTZ (wenn verfügbar)">${icon('joystick')}<span>Joystick</span></button>`);
       buttons.push(`<a class="btn" href="/cameras/${encodeURIComponent(cam.id)}/general">${icon('settings')}<span>Einstellungen</span></a>`);
       for (const action of cam.actions?.buttons || []) {
         if (!action?.id) continue;
@@ -642,7 +644,8 @@ export async function render(ctx) {
       }
     } else {
       buttons.push(`<button type="button" class="btn" data-single-action="fullscreen">${icon('maximize')}<span>Vollbild</span></button>`);
-      buttons.push(`<button type="button" class="btn" data-single-action="clean-view" title="UI ausblenden – freies Zoomen auf das Kamerabild">${icon('eyeOff')}<span>UI ausblenden</span></button>`);
+      buttons.push(`<button type="button" class="btn" data-single-action="clean-view" title="UI ausblenden – freies Zoomen und Verschieben">${icon('eyeOff')}<span>UI ausblenden</span></button>`);
+      buttons.push(`<button type="button" class="btn" data-single-action="joystick" title="Joystick – virtuelles Verschieben/Zoomen oder PTZ (wenn verfügbar)">${icon('joystick')}<span>Joystick</span></button>`);
     }
     buttons.push(`<a class="btn btn-ghost" href="/live">${icon('grid')}<span>Zur Übersicht</span></a>`);
     const sig = JSON.stringify(buttons);
@@ -678,6 +681,10 @@ export async function render(ctx) {
       const action = btn.dataset.singleAction;
       if (action === 'clean-view') {
         openCleanForCam(cam);
+        return;
+      }
+      if (action === 'joystick') {
+        openCleanForCam(cam, { showJoystick: true });
         return;
       }
       if (action === 'fullscreen') {
