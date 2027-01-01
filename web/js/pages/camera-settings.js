@@ -15,6 +15,7 @@ const TABS = [
   { id: 'general', label: 'Allgemein', icon: 'settings' },
   { id: 'streaming', label: 'Streaming', icon: 'video' },
   { id: 'overlay', label: 'Overlay', icon: 'layers' },
+  { id: 'ptz', label: 'PTZ', icon: 'joystick' },
   { id: 'motion', label: 'Bewegung', icon: 'activity' },
   { id: 'pictures', label: 'Standbilder', icon: 'image' },
   { id: 'movies', label: 'Videos', icon: 'film' },
@@ -103,6 +104,7 @@ function normalizeCamera(raw) {
   cam.extra_motion_options = cam.extra_motion_options ?? '';
   cam.streaming = { enabled: true, framerate: 15, quality: 75, resize_percent: 100, motion_optimized: true, ...(cam.streaming || {}) };
   cam.overlay = { left: '', right: '%Y-%m-%d %H:%M:%S', scale: 1, ...(cam.overlay || {}) };
+  cam.ptz = { enabled: true, device_url: '', profile_token: '', username: '', ...(cam.ptz || {}) };
   cam.pictures = {
     enabled: true, mode: 'motion-triggered', interval_seconds: 60, quality: 85,
     filename_template: '%Y-%m-%d/%H-%M-%S', preserve_days: 0, manual_snapshot: true,
@@ -289,6 +291,49 @@ function tabOverlayHtml(cam) {
           ${fText({ label: 'Text rechts', name: 'overlay.right', value: o.right || '', placeholder: '%Y-%m-%d %H:%M:%S', hint: 'Strftime-Vorlage für die rechte obere Ecke.' })}
           ${fText({ label: 'Skalierung', name: 'overlay.scale', value: o.scale ?? 1, type: 'number', min: 1, max: 10, step: 1, hint: 'Schriftgröße (1–10, ganzzahlig).' })}
         </div>`, 'Overlay-Texte werden bei unterstützten Kameras in das Bild eingebrannt.')}
+    </div>`;
+}
+
+function ptzStatusHtml(cam) {
+  const state = cam.state?.ptz;
+  const detectedAt = state?.detected_at ? `<span class="text-xs muted">${esc(fmtRelative(state.detected_at))}</span>` : '';
+  if (state?.available === true) {
+    const protocol = String(state.protocol || '').toLowerCase() === 'v4l2' ? 'V4L2' : 'ONVIF';
+    return `<div class="flex wrap" style="gap:8px;align-items:center">
+      <span class="badge badge-success">${icon('checkCircle')}<span>PTZ erkannt: ${protocol}</span></span>
+      ${detectedAt}
+    </div>`;
+  }
+  if (state?.detected === true) {
+    return `<div class="flex wrap" style="gap:8px;align-items:center">
+      <span class="badge badge-muted">${icon('alertCircle')}<span>Kein PTZ erkannt</span></span>
+      ${detectedAt}
+    </div>
+    ${state.reason ? `<div class="text-xs muted" style="margin-top:8px">${esc(state.reason)}</div>` : ''}`;
+  }
+  return `<div class="flex wrap" style="gap:8px;align-items:center">
+    <span class="badge badge-muted">${icon('clock')}<span>Wird geprüft …</span></span>
+  </div>`;
+}
+
+function tabPtzHtml(cam) {
+  const p = cam.ptz;
+  return `
+    <div class="settings-panel">
+      ${sectionCard('PTZ-Status', 'joystick', `
+        ${ptzStatusHtml(cam)}
+        <div class="alert alert-info" style="margin-top:16px">
+          ${icon('info')}
+          <div>Die Erkennung erfolgt automatisch beim Speichern/Start der Kamera; im Live-Ansicht-Joystick wird PTZ automatisch genutzt, sonst virtuelle Zoomsteuerung. Die PTZ-Steuerung erfordert Administratorrechte.</div>
+        </div>`)}
+      ${sectionCard('PTZ-Konfiguration', 'settings', `
+        <div class="form-grid">
+          ${fSwitch({ label: 'PTZ automatisch erkennen und steuern', name: 'ptz.enabled', checked: p.enabled !== false, span2: true, hint: 'Aktiviert die automatische Erkennung (ONVIF für Netzwerkkameras, V4L2-Steuerelemente bei lokalen Kameras). Deaktiviert = nur virtueller Zoom.' })}
+          ${fText({ label: 'ONVIF-Geräteadresse (optional)', name: 'ptz.device_url', value: p.device_url || '', mono: true, span2: true, placeholder: 'http://192.0.2.50/onvif/device_service', hint: 'Leer lassen = automatisch aus Host der Quell-URL (http://<host>/onvif/device_service). Nur nötig bei abweichendem Port/Pfad.' })}
+          ${fText({ label: 'ONVIF-Profil-Token (optional)', name: 'ptz.profile_token', value: p.profile_token || '', placeholder: 'z. B. profile_1', hint: 'Leer = automatisch das erste Profil mit PTZ-Konfiguration verwenden.' })}
+          ${fText({ label: 'ONVIF-Benutzername (optional)', name: 'ptz.username', value: p.username || '', hint: 'Leer = Zugangsdaten der Quelle verwenden.' })}
+          ${fText({ label: 'ONVIF-Passwort (optional)', name: 'ptz.password', type: 'password', password: true, isSet: Boolean(p.password_set), hint: 'Leer = gespeichertes Passwort bzw. Zugangsdaten der Quelle verwenden.' })}
+        </div>`)}
     </div>`;
 }
 
@@ -483,6 +528,7 @@ function tabContentHtml(tabId, cam) {
   switch (tabId) {
     case 'streaming': return tabStreamingHtml(cam);
     case 'overlay': return tabOverlayHtml(cam);
+    case 'ptz': return tabPtzHtml(cam);
     case 'motion': return tabMotionHtml(cam);
     case 'pictures': return tabPicturesHtml(cam);
     case 'movies': return tabMoviesHtml(cam);
@@ -639,6 +685,8 @@ export async function render(ctx) {
     }
     payload.upload = payload.upload || {};
     if (typeof payload.upload.password !== 'string') payload.upload.password = '';
+    payload.ptz = payload.ptz || {};
+    if (typeof payload.ptz.password !== 'string') payload.ptz.password = '';
     if (tabId === 'actions' || panelEl.querySelector('[data-action-row]')) {
       payload.actions = { ...(payload.actions || {}), buttons: collectActions() };
     }
