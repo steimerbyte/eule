@@ -19,6 +19,7 @@ use crate::framing::{Redactor, resolve_timezone};
 use crate::network::{
     fetch_jpeg_url, network_snapshot, open_mjpeg_url_stream, open_network_stream,
 };
+use crate::ptz::PtzStore;
 use crate::resources::CaptureLimits;
 use crate::state::CameraShared;
 use crate::types::{CaptureConfig, MotionStateUpdate, TestResult};
@@ -31,16 +32,17 @@ const STDERR_LIMIT: usize = 300;
 /// Cloneable handle to the camera capture subsystem.
 #[derive(Clone)]
 pub struct CaptureManager {
-    inner: Arc<CaptureManagerInner>,
+    pub(crate) inner: Arc<CaptureManagerInner>,
 }
 
-struct CaptureManagerInner {
-    config: CaptureConfig,
-    client: reqwest::Client,
+pub(crate) struct CaptureManagerInner {
+    pub(crate) config: CaptureConfig,
+    pub(crate) client: reqwest::Client,
     cameras: Mutex<HashMap<u64, Arc<CameraEntry>>>,
     ops: Mutex<()>,
     drawtext: OnceCell<bool>,
     limits: CaptureLimits,
+    pub(crate) ptz: PtzStore,
 }
 
 struct CameraEntry {
@@ -81,6 +83,7 @@ impl CaptureManager {
                 ops: Mutex::new(()),
                 drawtext: OnceCell::new(),
                 limits: CaptureLimits::new(),
+                ptz: PtzStore::new(),
             }),
         })
     }
@@ -96,6 +99,7 @@ impl CaptureManager {
             .collect();
         let mut stopped = Vec::new();
         let mut keep_ids = HashSet::new();
+        let mut removed_ids = Vec::new();
         {
             let mut map = self.inner.cameras.lock().await;
             let ids: Vec<u64> = map.keys().copied().collect();
@@ -107,11 +111,13 @@ impl CaptureManager {
                 if keep {
                     keep_ids.insert(id);
                 } else if let Some(entry) = map.remove(&id) {
+                    removed_ids.push(id);
                     stopped.push(entry);
                 }
             }
         }
         self.stop_entries(stopped).await;
+        self.refresh_removed_ptz(&removed_ids, &desired).await;
         let mut new_entries = Vec::new();
         for config in desired.values() {
             if keep_ids.contains(&config.id) {
@@ -130,7 +136,23 @@ impl CaptureManager {
         for entry in new_entries {
             map.insert(entry.config.id, entry);
         }
+        drop(map);
+        for config in desired.values() {
+            if !keep_ids.contains(&config.id) {
+                self.apply_ptz_config(config).await;
+            }
+        }
         Ok(())
+    }
+
+    async fn refresh_removed_ptz(&self, removed_ids: &[u64], desired: &HashMap<u64, CameraConfig>) {
+        for id in removed_ids {
+            if desired.contains_key(id) {
+                self.invalidate_ptz(*id).await;
+            } else {
+                self.remove_ptz_camera(*id).await;
+            }
+        }
     }
 
     /// Starts (or restarts) a single camera runtime from `config`.
@@ -147,15 +169,18 @@ impl CaptureManager {
         if let Some(entry) = removed {
             self.stop_entries(vec![entry]).await;
         }
+        self.invalidate_ptz(config.id).await;
         if !config.enabled {
+            self.apply_ptz_config(&config).await;
             return Ok(());
         }
-        let entry = self.build_entry(config).await?;
+        let entry = self.build_entry(config.clone()).await?;
         self.inner
             .cameras
             .lock()
             .await
             .insert(entry.config.id, entry);
+        self.apply_ptz_config(&config).await;
         Ok(())
     }
 
@@ -166,6 +191,7 @@ impl CaptureManager {
         if let Some(entry) = removed {
             self.stop_entries(vec![entry]).await;
         }
+        self.remove_ptz_camera(camera_id).await;
         Ok(())
     }
 
@@ -181,15 +207,18 @@ impl CaptureManager {
             .map(|(_, entry)| entry)
             .collect();
         self.stop_entries(entries).await;
+        self.clear_ptz().await;
     }
 
     /// Returns the merged capture/motion state for a camera (offline default if unknown).
     pub async fn state(&self, camera_id: u64) -> CameraState {
         let entry = self.inner.cameras.lock().await.get(&camera_id).cloned();
-        match entry {
+        let mut state = match entry {
             Some(entry) => entry.shared.public_state().await,
             None => CameraState::default(),
-        }
+        };
+        state.ptz = self.ptz_state(camera_id).await;
+        state
     }
 
     /// Applies the motion engine's runtime fields to a camera's state view.

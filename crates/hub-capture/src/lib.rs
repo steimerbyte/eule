@@ -12,12 +12,16 @@ mod ffmpeg;
 mod framing;
 mod manager;
 mod network;
+mod ptz;
+mod ptz_onvif;
+mod ptz_v4l2;
 mod resources;
 mod state;
 mod types;
 mod ustreamer;
 
 pub use error::CaptureError;
+pub use hub_core::{PtzCapability, PtzProtocol, PtzSettings, PtzSettingsPublic};
 pub use manager::CaptureManager;
 pub use resources::{MAX_CONCURRENT_SNAPSHOTS, MAX_CONCURRENT_STREAMS, MAX_STREAMS_PER_CAMERA};
 pub use types::{CAPTURE_CONTENT_TYPE, CaptureConfig, MjpegStream, MotionStateUpdate, TestResult};

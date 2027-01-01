@@ -1,6 +1,6 @@
 //! Shared per-camera capture state and motion overlay.
 
-use hub_core::CameraState;
+use hub_core::{CameraState, PtzCapability};
 use tokio::sync::Mutex;
 
 use crate::MotionStateUpdate;
@@ -64,6 +64,7 @@ impl CameraShared {
             recording: state.recording,
             last_motion_at: state.motion.last_motion_at,
             last_error: state.capture_error.or(state.motion.last_error),
+            ptz: PtzCapability::default(),
         }
     }
 }

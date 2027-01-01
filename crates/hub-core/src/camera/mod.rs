@@ -4,6 +4,7 @@ mod actions;
 mod motion;
 mod notifications;
 mod pictures;
+mod ptz;
 mod public;
 mod runtime;
 mod schedule;
@@ -17,9 +18,10 @@ pub use notifications::{
     WebhookBodyType, WebhookSettings,
 };
 pub use pictures::{MovieCodec, MovieMode, MoviesSettings, PictureMode, PicturesSettings};
+pub use ptz::{PtzCapability, PtzProtocol, PtzSettings};
 pub use public::{
-    CameraPublic, EmailSettingsPublic, NotificationSettingsPublic, TelegramSettingsPublic,
-    UploadSettingsPublic, WebhookSettingsPublic,
+    CameraPublic, EmailSettingsPublic, NotificationSettingsPublic, PtzSettingsPublic,
+    TelegramSettingsPublic, UploadSettingsPublic, WebhookSettingsPublic,
 };
 pub use runtime::{CameraState, CameraUrls};
 pub use schedule::{ScheduleDays, ScheduleMode, ScheduleSettings, TimeRange};
@@ -45,7 +47,7 @@ pub enum CameraType {
 /// Full camera configuration (persisted and accepted by `POST/PUT /cameras`).
 ///
 /// Secret fields (`source_password`, `notifications.email.password`,
-/// `notifications.telegram.bot_token`, `upload.password`) are plaintext in this
+/// `notifications.telegram.bot_token`, `upload.password`, `ptz.password`) are plaintext in this
 /// internal model and are never serialized by the API; use [`CameraPublic`] for
 /// responses and [`CameraConfig::preserve_secrets_from`] on updates.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -104,6 +106,8 @@ pub struct CameraConfig {
     pub upload: UploadSettings,
     /// Custom action buttons.
     pub actions: ActionsSettings,
+    /// PTZ detection and control settings.
+    pub ptz: PtzSettings,
 }
 
 impl Default for CameraConfig {
@@ -135,6 +139,7 @@ impl Default for CameraConfig {
             notifications: NotificationSettings::default(),
             upload: UploadSettings::default(),
             actions: ActionsSettings::default(),
+            ptz: PtzSettings::default(),
         }
     }
 }
@@ -158,6 +163,7 @@ impl CameraConfig {
         self.notifications.validate()?;
         self.upload.validate()?;
         self.actions.validate()?;
+        self.ptz.validate()?;
         Ok(())
     }
 
@@ -176,6 +182,7 @@ impl CameraConfig {
             &previous.notifications.telegram.bot_token,
         );
         preserve_secret(&mut self.upload.password, &previous.upload.password);
+        preserve_secret(&mut self.ptz.password, &previous.ptz.password);
     }
 
     fn validate_base(&self) -> Result<(), CoreError> {

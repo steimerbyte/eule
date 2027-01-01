@@ -38,6 +38,16 @@ fn default_camera_config_matches_contract_and_validates() {
     assert_eq!(value["rotation"], json!(0));
     assert_eq!(value["source_url"], json!(""));
     assert_eq!(value["source_password"], json!(""));
+    assert_eq!(
+        value["ptz"],
+        json!({
+            "enabled": true,
+            "device_url": "",
+            "profile_token": "",
+            "username": "",
+            "password": ""
+        })
+    );
 
     assert_eq!(
         value["streaming"],
@@ -390,7 +400,24 @@ fn camera_urls_and_public_view_shape() {
             "paused": false,
             "recording": false,
             "last_motion_at": null,
-            "last_error": null
+            "last_error": null,
+            "ptz": {
+                "available": false,
+                "protocol": null,
+                "detected": false,
+                "reason": null,
+                "detected_at": null
+            }
+        })
+    );
+    assert_eq!(
+        value["ptz"],
+        json!({
+            "enabled": true,
+            "device_url": "",
+            "profile_token": "",
+            "username": "",
+            "password_set": false
         })
     );
     assert!(value.get("source_password").is_none());
@@ -401,6 +428,62 @@ fn camera_urls_and_public_view_shape() {
             .is_none()
     );
     assert!(value["upload"].get("password").is_none());
+}
+
+#[test]
+fn ptz_settings_serde_defaults_and_backwards_compatibility() {
+    let mut old_camera = camera_json();
+    old_camera
+        .as_object_mut()
+        .expect("camera object")
+        .remove("ptz");
+    let parsed: CameraConfig =
+        serde_json::from_value(old_camera).expect("legacy camera without ptz");
+    assert_eq!(parsed.ptz, hub_core::PtzSettings::default());
+    assert!(parsed.ptz.enabled);
+    assert!(parsed.ptz.device_url.is_empty());
+    assert!(parsed.ptz.profile_token.is_empty());
+    assert!(parsed.ptz.username.is_empty());
+    assert!(parsed.ptz.password.is_empty());
+
+    let partial: CameraConfig = serde_json::from_value(json!({
+        "ptz": {"device_url": "http://192.0.2.50/onvif/device_service"}
+    }))
+    .expect("partial ptz settings use defaults");
+    assert!(partial.ptz.enabled);
+    assert_eq!(
+        partial.ptz.device_url,
+        "http://192.0.2.50/onvif/device_service"
+    );
+    assert!(partial.ptz.profile_token.is_empty());
+
+    let unknown = serde_json::from_value::<CameraConfig>(json!({
+        "ptz": {"bogus": true}
+    }));
+    assert!(unknown.is_err());
+
+    let mut state = CameraState::default();
+    assert_eq!(state.ptz, hub_core::PtzCapability::default());
+    state.ptz = hub_core::PtzCapability {
+        available: true,
+        protocol: Some(hub_core::PtzProtocol::V4l2),
+        detected: true,
+        reason: None,
+        detected_at: Some("2026-01-01T00:00:00Z".to_owned()),
+    };
+    let encoded = serde_json::to_value(CameraState::default()).expect("serialize state");
+    assert_eq!(encoded["ptz"]["detected"], json!(false));
+    assert_eq!(encoded["ptz"]["protocol"], json!(null));
+    let roundtrip = serde_json::from_value::<CameraState>(json!({
+        "ptz": {"available": true, "protocol": "onvif", "detected": true}
+    }))
+    .expect("partial state uses ptz defaults");
+    assert_eq!(roundtrip.ptz.protocol, Some(hub_core::PtzProtocol::Onvif));
+    assert_eq!(roundtrip.ptz.detected_at, None);
+    assert_eq!(
+        serde_json::to_value(&state.ptz).expect("serialize ptz")["protocol"],
+        json!("v4l2")
+    );
 }
 
 #[test]

@@ -15,6 +15,10 @@ fn camera_with_secrets() -> CameraConfig {
     camera.notifications.email.password = "smtp-secret-456".to_owned();
     camera.notifications.telegram.bot_token = "telegram-secret-789".to_owned();
     camera.upload.password = "upload-secret-012".to_owned();
+    camera.ptz.device_url = "http://camera.local/onvif/device_service".to_owned();
+    camera.ptz.profile_token = "profile-1".to_owned();
+    camera.ptz.username = "ptz-user".to_owned();
+    camera.ptz.password = "ptz-secret-345".to_owned();
     camera
 }
 
@@ -32,6 +36,7 @@ fn public_view_redacts_all_secrets_and_sets_flags() {
         "smtp-secret-456",
         "telegram-secret-789",
         "upload-secret-012",
+        "ptz-secret-345",
     ] {
         assert!(!text.contains(secret), "public view leaked {secret}");
     }
@@ -40,6 +45,14 @@ fn public_view_redacts_all_secrets_and_sets_flags() {
     assert_eq!(value["notifications"]["email"]["password_set"], true);
     assert_eq!(value["notifications"]["telegram"]["bot_token_set"], true);
     assert_eq!(value["upload"]["password_set"], true);
+    assert_eq!(value["ptz"]["password_set"], true);
+    assert_eq!(value["ptz"]["enabled"], true);
+    assert_eq!(value["ptz"]["username"], "ptz-user");
+    assert_eq!(
+        value["ptz"]["device_url"],
+        "http://camera.local/onvif/device_service"
+    );
+    assert_eq!(value["ptz"]["profile_token"], "profile-1");
     assert!(value["notifications"]["email"].get("password").is_none());
     assert!(
         value["notifications"]["telegram"]
@@ -47,6 +60,20 @@ fn public_view_redacts_all_secrets_and_sets_flags() {
             .is_none()
     );
     assert!(value["upload"].get("password").is_none());
+    assert!(value["ptz"].get("password").is_none());
+
+    let mut guest = public;
+    guest.redact_for_guest();
+    let guest_value = serde_json::to_value(&guest).expect("serialize guest camera");
+    assert_eq!(guest_value["ptz"]["enabled"], false);
+    assert_eq!(guest_value["ptz"]["device_url"], "");
+    assert_eq!(guest_value["ptz"]["profile_token"], "");
+    assert_eq!(guest_value["ptz"]["username"], "");
+    assert_eq!(guest_value["ptz"]["password_set"], false);
+    let guest_text = serde_json::to_string(&guest).expect("serialize guest camera");
+    for secret in ["ptz-secret-345", "camera.local", "ptz-user", "profile-1"] {
+        assert!(!guest_text.contains(secret), "guest view leaked {secret}");
+    }
 }
 
 #[test]
@@ -78,6 +105,7 @@ fn preserve_secrets_keeps_stored_values_for_empty_incoming() {
         "telegram-secret-789"
     );
     assert_eq!(incoming.upload.password, "upload-secret-012");
+    assert_eq!(incoming.ptz.password, "ptz-secret-345");
     assert_eq!(incoming.name, "Renamed");
     assert_eq!(incoming.overlay.left, "left");
     assert_eq!(incoming.notifications.email.smtp_host, "smtp.example.org");
@@ -87,11 +115,13 @@ fn preserve_secrets_keeps_stored_values_for_empty_incoming() {
     replacement.notifications.email.password = "new-smtp".to_owned();
     replacement.notifications.telegram.bot_token = "new-telegram".to_owned();
     replacement.upload.password = "new-upload".to_owned();
+    replacement.ptz.password = "new-ptz".to_owned();
     replacement.preserve_secrets_from(&previous);
     assert_eq!(replacement.source_password, "new-source");
     assert_eq!(replacement.notifications.email.password, "new-smtp");
     assert_eq!(replacement.notifications.telegram.bot_token, "new-telegram");
     assert_eq!(replacement.upload.password, "new-upload");
+    assert_eq!(replacement.ptz.password, "new-ptz");
 }
 
 #[test]

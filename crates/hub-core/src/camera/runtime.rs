@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::API_PREFIX;
+use crate::camera::PtzCapability;
 
 /// Runtime state of a camera.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -20,6 +21,8 @@ pub struct CameraState {
     pub last_motion_at: Option<String>,
     /// Last capture/motion error message, or `null`.
     pub last_error: Option<String>,
+    /// Runtime PTZ capability and detection result.
+    pub ptz: PtzCapability,
 }
 
 /// Relative API URLs for a camera.

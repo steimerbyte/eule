@@ -7,8 +7,8 @@ use super::upload::UploadService;
 use super::{
     ActionsSettings, CameraConfig, CameraState, CameraType, CameraUrls, EmailSettings,
     MotionSettings, MoviesSettings, NotificationSettings, OverlaySettings, PicturesSettings,
-    ScheduleSettings, ShellSettings, StreamingSettings, TelegramSettings, TimelapseSettings,
-    UploadSettings, WebhookBodyType, WebhookSettings,
+    PtzSettings, ScheduleSettings, ShellSettings, StreamingSettings, TelegramSettings,
+    TimelapseSettings, UploadSettings, WebhookBodyType, WebhookSettings,
 };
 
 /// Public camera DTO returned by the camera endpoints.
@@ -70,6 +70,8 @@ pub struct CameraPublic {
     pub upload: UploadSettingsPublic,
     /// Custom action buttons.
     pub actions: ActionsSettings,
+    /// PTZ settings with the password redacted.
+    pub ptz: PtzSettingsPublic,
     /// Runtime API URLs.
     pub urls: CameraUrls,
     /// Current runtime state.
@@ -106,6 +108,7 @@ impl CameraPublic {
             notifications: NotificationSettingsPublic::from_settings(&config.notifications),
             upload: UploadSettingsPublic::from_settings(&config.upload),
             actions: config.actions.clone(),
+            ptz: PtzSettingsPublic::from(&config.ptz),
             urls,
             state,
         }
@@ -138,6 +141,13 @@ impl CameraPublic {
         self.upload.url.clear();
         self.upload.path.clear();
         self.upload.username.clear();
+        self.ptz = PtzSettingsPublic {
+            enabled: false,
+            device_url: String::new(),
+            profile_token: String::new(),
+            username: String::new(),
+            password_set: false,
+        };
     }
 }
 
@@ -310,6 +320,33 @@ impl UploadSettingsPublic {
             password_set: !settings.password.is_empty(),
             verify_tls: settings.verify_tls,
             delete_local: settings.delete_local,
+        }
+    }
+}
+
+/// Public PTZ settings with `password_set` instead of the password.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PtzSettingsPublic {
+    /// Whether automatic PTZ detection and control is enabled.
+    pub enabled: bool,
+    /// ONVIF device service URL override.
+    pub device_url: String,
+    /// ONVIF media profile token override.
+    pub profile_token: String,
+    /// ONVIF username override.
+    pub username: String,
+    /// Whether a PTZ password override is stored.
+    pub password_set: bool,
+}
+
+impl From<&PtzSettings> for PtzSettingsPublic {
+    fn from(settings: &PtzSettings) -> Self {
+        Self {
+            enabled: settings.enabled,
+            device_url: settings.device_url.clone(),
+            profile_token: settings.profile_token.clone(),
+            username: settings.username.clone(),
+            password_set: !settings.password.is_empty(),
         }
     }
 }

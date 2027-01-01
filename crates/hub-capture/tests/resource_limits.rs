@@ -46,13 +46,16 @@ fn test_config() -> CaptureConfig {
 }
 
 fn mjpeg_camera(id: u64, url: String) -> CameraConfig {
-    CameraConfig {
+    let mut camera = CameraConfig {
         id,
         name: format!("Camera {id}"),
         camera_type: CameraType::Mjpeg,
         source_url: url,
         ..CameraConfig::default()
-    }
+    };
+    // Background ONVIF probing would add connections to the gated test servers.
+    camera.ptz.enabled = false;
+    camera
 }
 
 fn http_response(content_type: &str, body: &[u8]) -> Vec<u8> {

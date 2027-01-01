@@ -46,6 +46,12 @@ pub enum CaptureError {
     /// Too many capture operations are already in flight.
     #[error("capture pipeline is busy")]
     Busy,
+    /// PTZ is disabled or unavailable for the camera.
+    #[error("PTZ unavailable: {0}")]
+    PtzUnavailable(String),
+    /// A PTZ upstream request or control failed.
+    #[error("PTZ request failed: {0}")]
+    PtzFailed(String),
     /// Filesystem or process I/O failed.
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),

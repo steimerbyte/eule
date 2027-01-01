@@ -334,6 +334,45 @@ fn network_camera_sources() {
 }
 
 #[test]
+fn ptz_validation_bounds() {
+    let mut camera = CameraConfig::default();
+    for valid in [
+        "",
+        "http://192.0.2.50/onvif/device_service",
+        "https://cam.local/onvif/device_service?x=1",
+    ] {
+        camera.ptz.device_url = valid.to_owned();
+        assert_valid(&camera);
+    }
+    for invalid in ["ftp://cam/onvif", "rtsp://cam/x", "not-a-url", "http://"] {
+        camera.ptz.device_url = invalid.to_owned();
+        assert_invalid(&camera, "ptz.device_url");
+    }
+    camera.ptz.device_url = "x".repeat(513);
+    assert_invalid(&camera, "ptz.device_url");
+    camera.ptz.device_url = String::new();
+
+    camera.ptz.profile_token = "p".repeat(256);
+    assert_valid(&camera);
+    camera.ptz.profile_token = "p".repeat(257);
+    assert_invalid(&camera, "ptz.profile_token");
+    camera.ptz.profile_token = String::new();
+
+    camera.ptz.username = "u".repeat(128);
+    assert_valid(&camera);
+    camera.ptz.username = "u".repeat(129);
+    assert_invalid(&camera, "ptz.username");
+    camera.ptz.username = String::new();
+
+    camera.ptz.password = "s".repeat(512);
+    assert_valid(&camera);
+    camera.ptz.password = "s".repeat(513);
+    assert_invalid(&camera, "ptz.password");
+    camera.ptz.password = "bad\npassword".to_owned();
+    assert_invalid(&camera, "ptz.password");
+}
+
+#[test]
 fn notification_validation() {
     let mut camera = CameraConfig::default();
     assert_valid(&camera);

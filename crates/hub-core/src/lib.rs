@@ -24,10 +24,10 @@ pub use camera::{
     ActionButton, ActionsSettings, CameraConfig, CameraPublic, CameraState, CameraType, CameraUrls,
     EmailSettings, EmailSettingsPublic, EmailTls, MotionSettings, MovieCodec, MovieMode,
     MoviesSettings, NotificationSettings, NotificationSettingsPublic, OverlaySettings, PictureMode,
-    PicturesSettings, ScheduleDays, ScheduleMode, ScheduleSettings, ShellSettings,
-    StreamingSettings, TelegramSettings, TelegramSettingsPublic, TimeRange, TimelapseSettings,
-    UploadService, UploadSettings, UploadSettingsPublic, WebhookBodyType, WebhookSettings,
-    WebhookSettingsPublic,
+    PicturesSettings, PtzCapability, PtzProtocol, PtzSettings, PtzSettingsPublic, ScheduleDays,
+    ScheduleMode, ScheduleSettings, ShellSettings, StreamingSettings, TelegramSettings,
+    TelegramSettingsPublic, TimeRange, TimelapseSettings, UploadService, UploadSettings,
+    UploadSettingsPublic, WebhookBodyType, WebhookSettings, WebhookSettingsPublic,
 };
 pub use error::CoreError;
 pub use events::{EventRecord, EventType};
