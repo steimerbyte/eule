@@ -1,6 +1,7 @@
 // Clean/zen view: full-viewport black stage with the camera image only, free zoom/pan,
 // snapshot fallback, an auto-fading restore HUD and an optional virtual/PTZ joystick panel.
-// Esc/F restores the normal UI; H locks/reveals the chrome.
+// The analog stick only pans (view-steering); zooming stays on HUD/panel buttons, wheel,
+// pinch, double-click and keys. Esc/F restores the normal UI; H locks/reveals the chrome.
 import { el, esc, loadImageWithRetry } from '../dom.js';
 import { icon } from '../icons.js';
 import { isAdmin as isAdminRole } from '../store.js';
@@ -15,7 +16,6 @@ const TAP_MAX_MS = 350;
 const TAP_MOVE_PX = 8;
 const DOUBLE_TAP_MS = 340;
 const DOUBLE_TAP_DIST_PX = 44;
-const VIRTUAL_ZOOM_RATE = 1.6;
 const VIRTUAL_PAN_SPEED = 480;
 const MAX_INERTIA_SPEED = 4;
 
@@ -296,7 +296,7 @@ export function openCleanStage({
   function virtualDrive(x, y, dt) {
     if (destroyed) return;
     const step = clamp(dt, 0, 0.05);
-    if (step <= 0) return;
+    if (step <= 0 || scale <= 1.001) return;
     stopInertia();
     if (animTimer) {
       clearTimeout(animTimer);
@@ -304,19 +304,14 @@ export function openCleanStage({
     }
     img.classList.remove('is-animating');
     let changed = false;
-    if (Math.abs(y) > 0.0001) {
-      const oldScale = scale;
-      const nextScale = clamp(scale * Math.exp(y * VIRTUAL_ZOOM_RATE * step), MIN_SCALE, MAX_SCALE);
-      if (nextScale !== scale) {
-        const factor = nextScale / oldScale;
-        tx *= factor;
-        ty *= factor;
-        scale = nextScale;
-        changed = true;
-      }
+    // View-steering: stick right pans the view right (content moves left);
+    // stick up (y > 0) pans the view up (content moves down).
+    if (Math.abs(x) > 0.0001) {
+      tx -= x * VIRTUAL_PAN_SPEED * step;
+      changed = true;
     }
-    if (scale > 1.001 && Math.abs(x) > 0.0001) {
-      tx += x * VIRTUAL_PAN_SPEED * step;
+    if (Math.abs(y) > 0.0001) {
+      ty += y * VIRTUAL_PAN_SPEED * step;
       changed = true;
     }
     if (!changed) return;

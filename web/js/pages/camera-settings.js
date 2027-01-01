@@ -324,11 +324,11 @@ function tabPtzHtml(cam) {
         ${ptzStatusHtml(cam)}
         <div class="alert alert-info" style="margin-top:16px">
           ${icon('info')}
-          <div>Die Erkennung erfolgt automatisch beim Speichern/Start der Kamera; im Live-Ansicht-Joystick wird PTZ automatisch genutzt, sonst virtuelle Zoomsteuerung. Die PTZ-Steuerung erfordert Administratorrechte.</div>
+          <div>Die Erkennung erfolgt automatisch beim Speichern/Start der Kamera; im Live-Ansicht-Joystick wird PTZ automatisch genutzt, sonst virtuelle Bildsteuerung (Joystick verschiebt X/Y, +/− zoomt). Die PTZ-Steuerung erfordert Administratorrechte.</div>
         </div>`)}
       ${sectionCard('PTZ-Konfiguration', 'settings', `
         <div class="form-grid">
-          ${fSwitch({ label: 'PTZ automatisch erkennen und steuern', name: 'ptz.enabled', checked: p.enabled !== false, span2: true, hint: 'Aktiviert die automatische Erkennung (ONVIF für Netzwerkkameras, V4L2-Steuerelemente bei lokalen Kameras). Deaktiviert = nur virtueller Zoom.' })}
+          ${fSwitch({ label: 'PTZ automatisch erkennen und steuern', name: 'ptz.enabled', checked: p.enabled !== false, span2: true, hint: 'Aktiviert die automatische Erkennung (ONVIF für Netzwerkkameras, V4L2-Steuerelemente bei lokalen Kameras). Deaktiviert = nur virtuelle Bildsteuerung (Joystick verschiebt X/Y, +/− zoomt).' })}
           ${fText({ label: 'ONVIF-Geräteadresse (optional)', name: 'ptz.device_url', value: p.device_url || '', mono: true, span2: true, placeholder: 'http://192.0.2.50/onvif/device_service', hint: 'Leer lassen = automatisch aus Host der Quell-URL (http://<host>/onvif/device_service). Nur nötig bei abweichendem Port/Pfad.' })}
           ${fText({ label: 'ONVIF-Profil-Token (optional)', name: 'ptz.profile_token', value: p.profile_token || '', placeholder: 'z. B. profile_1', hint: 'Leer = automatisch das erste Profil mit PTZ-Konfiguration verwenden.' })}
           ${fText({ label: 'ONVIF-Benutzername (optional)', name: 'ptz.username', value: p.username || '', hint: 'Leer = Zugangsdaten der Quelle verwenden.' })}

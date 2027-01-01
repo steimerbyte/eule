@@ -636,7 +636,7 @@ export async function render(ctx) {
       else buttons.push(`<button type="button" class="btn" data-single-action="pause">${icon('pause')}<span>Erkennung pausieren</span></button>`);
       buttons.push(`<button type="button" class="btn" data-single-action="fullscreen">${icon('maximize')}<span>Vollbild</span></button>`);
       buttons.push(`<button type="button" class="btn" data-single-action="clean-view" title="UI ausblenden – freies Zoomen und Verschieben">${icon('eyeOff')}<span>UI ausblenden</span></button>`);
-      buttons.push(`<button type="button" class="btn" data-single-action="joystick" title="Joystick – virtuelles Verschieben/Zoomen oder PTZ (wenn verfügbar)">${icon('joystick')}<span>Joystick</span></button>`);
+      buttons.push(`<button type="button" class="btn" data-single-action="joystick" title="Joystick – verschieben (X/Y) und zoomen (+/−) oder PTZ (wenn verfügbar)">${icon('joystick')}<span>Joystick</span></button>`);
       buttons.push(`<a class="btn" href="/cameras/${encodeURIComponent(cam.id)}/general">${icon('settings')}<span>Einstellungen</span></a>`);
       for (const action of cam.actions?.buttons || []) {
         if (!action?.id) continue;
@@ -645,7 +645,7 @@ export async function render(ctx) {
     } else {
       buttons.push(`<button type="button" class="btn" data-single-action="fullscreen">${icon('maximize')}<span>Vollbild</span></button>`);
       buttons.push(`<button type="button" class="btn" data-single-action="clean-view" title="UI ausblenden – freies Zoomen und Verschieben">${icon('eyeOff')}<span>UI ausblenden</span></button>`);
-      buttons.push(`<button type="button" class="btn" data-single-action="joystick" title="Joystick – virtuelles Verschieben/Zoomen oder PTZ (wenn verfügbar)">${icon('joystick')}<span>Joystick</span></button>`);
+      buttons.push(`<button type="button" class="btn" data-single-action="joystick" title="Joystick – verschieben (X/Y) und zoomen (+/−) oder PTZ (wenn verfügbar)">${icon('joystick')}<span>Joystick</span></button>`);
     }
     buttons.push(`<a class="btn btn-ghost" href="/live">${icon('grid')}<span>Zur Übersicht</span></a>`);
     const sig = JSON.stringify(buttons);

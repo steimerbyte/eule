@@ -1,5 +1,5 @@
-// On-screen joystick panel for the clean/zen stage: virtual image pan/zoom by default,
-// automatic ONVIF/V4L2 PTZ control for admins when the backend reports it available.
+// On-screen joystick panel for the clean/zen stage: analog stick pans the image
+// (virtual) or camera (PTZ), +/− buttons zoom; virtual mode falls back automatically.
 import { el } from '../dom.js';
 import { icon } from '../icons.js';
 import { api } from '../api.js';
@@ -10,30 +10,23 @@ const MANUAL_PULSE_MS = 180;
 const MANUAL_VELOCITY = 0.6;
 const DETECT_POLL_MS = 2000;
 const DETECT_TIMEOUT_MS = 15000;
-const PTZ_ERROR_TEXT = 'PTZ nicht erreichbar – virtueller Zoom aktiv';
+const PTZ_ERROR_TEXT = 'PTZ nicht erreichbar – virtuelle Steuerung aktiv';
+const VIRTUAL_HINT = 'Joystick: X/Y verschieben · +/− zoomen';
+const PTZ_HINT = 'Joystick: schwenken/neigen · +/− Zoom';
+const VIRTUAL_MIN_SCALE_NOTE = 'Erst mit + hineinzoomen, dann verschieben';
 
 const ACTION_LABELS = {
   virtual: {
-    up: 'Nach oben verschieben',
-    down: 'Nach unten verschieben',
-    left: 'Nach links verschieben',
-    right: 'Nach rechts verschieben',
     'zoom-in': 'Hineinzoomen',
     'zoom-out': 'Herauszoomen',
-    reset: 'Ansicht zurücksetzen',
   },
   ptz: {
-    up: 'Nach oben neigen',
-    down: 'Nach unten neigen',
-    left: 'Nach links schwenken',
-    right: 'Nach rechts schwenken',
     'zoom-in': 'PTZ-Zoom vergrößern',
     'zoom-out': 'PTZ-Zoom verkleinern',
-    reset: 'Bewegung stoppen',
   },
 };
 
-const BUTTON_MOVE_VECTORS = {
+const KEY_MOVE_VECTORS = {
   up: { pan: 0, tilt: MANUAL_VELOCITY },
   down: { pan: 0, tilt: -MANUAL_VELOCITY },
   left: { pan: -MANUAL_VELOCITY, tilt: 0 },
@@ -41,6 +34,8 @@ const BUTTON_MOVE_VECTORS = {
   'zoom-in': { zoom: MANUAL_VELOCITY },
   'zoom-out': { zoom: -MANUAL_VELOCITY },
 };
+const ARROW_ACTIONS = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down' };
+const ZOOM_KEYS = { '+': 'zoom-in', '=': 'zoom-in', '-': 'zoom-out', '_': 'zoom-out' };
 
 function normalizePtz(raw) {
   if (!raw || typeof raw !== 'object') {
@@ -112,26 +107,19 @@ export function createJoystickPanel({ camera = null, isAdmin = false, controls, 
   const hasCameraId = cameraId !== null;
 
   const root = el(`
-    <aside class="clean-joystick" data-joystick-panel data-joystick-mode="virtual" data-ptz-protocol="" hidden aria-label="Joystick – Kamera und Zoom steuern" role="region">
+    <aside class="clean-joystick" data-joystick-panel data-joystick-mode="virtual" data-ptz-protocol="" hidden aria-label="Joystick – Kamera verschieben und zoomen" role="region">
       <div class="joy-head">
-        <span class="joy-mode-badge" data-joy-mode-badge><span class="joy-spinner" data-joy-spinner aria-hidden="true" hidden></span><span data-joy-mode-text>Virtueller Zoom</span></span>
+        <span class="joy-mode-badge" data-joy-mode-badge><span class="joy-spinner" data-joy-spinner aria-hidden="true" hidden></span><span data-joy-mode-text>Virtuell</span></span>
       </div>
-      <div class="joy-hint" data-joy-hint>↔ Verschieben · ↕ Zoomen</div>
+      <div class="joy-hint" data-joy-hint>Joystick: X/Y verschieben · +/− zoomen</div>
       <div class="joy-note" data-joy-note hidden></div>
       <div class="joy-error" data-joy-error role="alert" hidden></div>
       <div class="joy-pad-wrap">
-        <div class="joy-pad" data-joy-pad tabindex="0" role="group" aria-label="Joystick: links/rechts verschieben, oben/unten zoomen">
+        <div class="joy-pad" data-joy-pad tabindex="0" role="group" aria-label="Joystick: X/Y verschieben">
           <div class="joy-knob" data-joy-knob aria-hidden="true"></div>
         </div>
       </div>
       <div class="joy-controls" data-joy-controls>
-        <div class="joy-dpad" role="group" aria-label="Richtung">
-          <button type="button" class="joy-btn joy-up" data-joy-action="up" aria-label="Nach oben" title="Nach oben">${icon('arrowUp')}</button>
-          <button type="button" class="joy-btn joy-left" data-joy-action="left" aria-label="Nach links" title="Nach links">${icon('arrowLeft')}</button>
-          <button type="button" class="joy-btn joy-reset" data-joy-action="reset" aria-label="Ansicht zurücksetzen" title="Ansicht zurücksetzen (0)">${icon('center')}</button>
-          <button type="button" class="joy-btn joy-right" data-joy-action="right" aria-label="Nach rechts" title="Nach rechts">${icon('arrowRight')}</button>
-          <button type="button" class="joy-btn joy-down" data-joy-action="down" aria-label="Nach unten" title="Nach unten">${icon('arrowDown')}</button>
-        </div>
         <div class="joy-zoom" role="group" aria-label="Zoomen">
           <button type="button" class="joy-btn" data-joy-action="zoom-in" aria-label="Hineinzoomen" title="Hineinzoomen">${icon('plus')}</button>
           <button type="button" class="joy-btn" data-joy-action="zoom-out" aria-label="Herauszoomen" title="Herauszoomen">${icon('minus')}</button>
@@ -234,13 +222,13 @@ export function createJoystickPanel({ camera = null, isAdmin = false, controls, 
     if (destroyed) return;
     const virtualLike = mode !== 'ptz';
     const zoomed = controls?.getScale ? controls.getScale() > 1.001 : false;
-    const atRest = controls?.isAtRest ? controls.isAtRest() : true;
-    for (const action of ['up', 'down', 'left', 'right']) {
-      const btn = actionButtons[action];
-      if (btn) btn.disabled = virtualLike && !zoomed;
-    }
-    const resetBtn = actionButtons.reset;
-    if (resetBtn) resetBtn.disabled = virtualLike && atRest;
+    const notes = [];
+    if (!isAdmin && (ptz.available || Boolean(ptz.protocol))) notes.push('PTZ nur für Admins');
+    else if (isAdmin && detectTimedOut && !ptz.detected && !ptzFailed) notes.push('PTZ-Erkennung ohne Ergebnis');
+    if (virtualLike && !zoomed) notes.push(VIRTUAL_MIN_SCALE_NOTE);
+    const note = notes.join(' · ');
+    if (noteEl.textContent !== note) noteEl.textContent = note;
+    noteEl.hidden = !note;
   }
 
   function updateMode() {
@@ -255,20 +243,13 @@ export function createJoystickPanel({ camera = null, isAdmin = false, controls, 
       ? `PTZ aktiv · ${protocolLabel(ptz.protocol)}`
       : mode === 'detecting'
         ? 'PTZ wird erkannt …'
-        : 'Virtueller Zoom';
-    hintEl.textContent = mode === 'ptz'
-      ? '↔ Schwenken · ↕ Neigen · +/− Zoom'
-      : '↔ Verschieben · ↕ Zoomen';
+        : 'Virtuell';
+    hintEl.textContent = mode === 'ptz' ? PTZ_HINT : VIRTUAL_HINT;
 
     errorEl.hidden = !ptzFailed;
     errorEl.textContent = ptzFailed ? PTZ_ERROR_TEXT : '';
 
     const guestHint = !isAdmin && (ptz.available || Boolean(ptz.protocol));
-    let note = '';
-    if (guestHint) note = 'PTZ nur für Admins';
-    else if (isAdmin && detectTimedOut && !ptz.detected && !ptzFailed) note = 'PTZ-Erkennung ohne Ergebnis';
-    noteEl.textContent = note;
-    noteEl.hidden = !note;
 
     badgeEl.title = guestHint
       ? 'PTZ nur für Admins'
@@ -278,7 +259,7 @@ export function createJoystickPanel({ camera = null, isAdmin = false, controls, 
       'aria-label',
       mode === 'ptz'
         ? 'Joystick: links/rechts schwenken, oben/unten neigen'
-        : 'Joystick: links/rechts verschieben, oben/unten zoomen',
+        : 'Joystick: X/Y verschieben',
     );
     applyActionLabels(mode);
 
@@ -562,23 +543,13 @@ export function createJoystickPanel({ camera = null, isAdmin = false, controls, 
 
   // ---------- manual buttons ----------
   function buttonMoveBody(action) {
-    const vec = BUTTON_MOVE_VECTORS[action];
+    const vec = KEY_MOVE_VECTORS[action];
     const body = { action: 'move' };
     if (!vec) return body;
     if (vec.pan) body.pan = vec.pan;
     if (vec.tilt) body.tilt = vec.tilt;
     if (vec.zoom) body.zoom = vec.zoom;
     return body;
-  }
-
-  function virtualButton(action) {
-    if (action === 'zoom-in') controls.zoomStep(1.25);
-    else if (action === 'zoom-out') controls.zoomStep(1 / 1.25);
-    else if (action === 'reset') controls.resetView();
-    else if (action === 'left') controls.panBy(-80, 0);
-    else if (action === 'right') controls.panBy(80, 0);
-    else if (action === 'up') controls.panBy(0, -80);
-    else if (action === 'down') controls.panBy(0, 80);
   }
 
   function clearPressFlagSoon(btn) {
@@ -617,7 +588,7 @@ export function createJoystickPanel({ camera = null, isAdmin = false, controls, 
   }
 
   function startManualHold(action, btn, pointerId) {
-    if (mode !== 'ptz' || ptzFailed || !BUTTON_MOVE_VECTORS[action]) return;
+    if (mode !== 'ptz' || ptzFailed || !KEY_MOVE_VECTORS[action]) return;
     cancelPadInteraction();
     cancelManualInteraction();
     if (ptzMovingSent) stopPtzMotion();
@@ -628,7 +599,7 @@ export function createJoystickPanel({ camera = null, isAdmin = false, controls, 
   }
 
   function sendPtzPulse(action, btn) {
-    if (mode !== 'ptz' || ptzFailed || !BUTTON_MOVE_VECTORS[action]) return;
+    if (mode !== 'ptz' || ptzFailed || !KEY_MOVE_VECTORS[action]) return;
     cancelPadInteraction();
     cancelManualInteraction();
     if (ptzMovingSent) stopPtzMotion();
@@ -648,14 +619,11 @@ export function createJoystickPanel({ camera = null, isAdmin = false, controls, 
 
   function handleActionClick(action, btn) {
     if (mode === 'ptz' && !ptzFailed) {
-      if (action === 'reset') {
-        stopPtzExplicit();
-        return;
-      }
       sendPtzPulse(action, btn);
       return;
     }
-    virtualButton(action);
+    if (action === 'zoom-in') controls.zoomStep(1.25);
+    else if (action === 'zoom-out') controls.zoomStep(1 / 1.25);
   }
 
   function onControlsPointerDown(event) {
@@ -664,7 +632,7 @@ export function createJoystickPanel({ camera = null, isAdmin = false, controls, 
     const btn = event.target instanceof Element ? event.target.closest('button[data-joy-action]') : null;
     if (!btn || btn.disabled) return;
     const action = btn.dataset.joyAction;
-    if (mode !== 'ptz' || ptzFailed || action === 'reset') return;
+    if (mode !== 'ptz' || ptzFailed) return;
     try { btn.setPointerCapture(event.pointerId); } catch { /* ignore */ }
     btn.dataset.joyPressed = '1';
     startManualHold(action, btn, event.pointerId);
@@ -805,21 +773,25 @@ export function createJoystickPanel({ camera = null, isAdmin = false, controls, 
 
   function onPadKeyDown(event) {
     const key = event.key;
-    if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(key)) return;
+    const arrow = ARROW_ACTIONS[key] || null;
+    const zoomAction = ZOOM_KEYS[key] || null;
+    if (!arrow && !zoomAction && key !== '0') return;
     event.preventDefault();
     event.stopPropagation();
-    if (event.repeat) return;
     if (mode === 'ptz' && !ptzFailed) {
-      const action = key === 'ArrowLeft' ? 'left'
-        : key === 'ArrowRight' ? 'right'
-          : key === 'ArrowUp' ? 'up' : 'down';
-      sendPtzPulse(action, null);
+      if (event.repeat) return;
+      if (arrow) sendPtzPulse(arrow, null);
+      else if (zoomAction) sendPtzPulse(zoomAction, actionButtons[zoomAction] || null);
+      else stopPtzExplicit();
       return;
     }
-    if (key === 'ArrowLeft') controls.panBy(-40, 0);
-    else if (key === 'ArrowRight') controls.panBy(40, 0);
-    else if (key === 'ArrowUp') controls.zoomStep(1.25);
-    else if (key === 'ArrowDown') controls.zoomStep(1 / 1.25);
+    if (zoomAction === 'zoom-in') controls.zoomStep(1.25);
+    else if (zoomAction === 'zoom-out') controls.zoomStep(1 / 1.25);
+    else if (key === '0') controls.resetView();
+    else if (arrow === 'left') controls.panBy(40, 0);
+    else if (arrow === 'right') controls.panBy(-40, 0);
+    else if (arrow === 'up') controls.panBy(0, 40);
+    else if (arrow === 'down') controls.panBy(0, -40);
   }
 
   // ---------- listeners / lifecycle ----------
