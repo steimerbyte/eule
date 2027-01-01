@@ -5,7 +5,8 @@
 
 use std::fs;
 use std::net::SocketAddr;
-use std::path::PathBuf;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use axum::Router;
@@ -62,10 +63,18 @@ pub struct TestApp {
 
 impl TestApp {
     pub async fn new() -> Self {
-        Self::new_with_trusted_proxies(Vec::new()).await
+        Self::create(Vec::new(), None).await
     }
 
     pub async fn new_with_trusted_proxies(trusted_proxies: Vec<TrustedProxy>) -> Self {
+        Self::create(trusted_proxies, None).await
+    }
+
+    pub async fn new_with_v4l2_ctl(script: &str) -> Self {
+        Self::create(Vec::new(), Some(script)).await
+    }
+
+    async fn create(trusted_proxies: Vec<TrustedProxy>, v4l2_ctl_script: Option<&str>) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         let data_dir = root.join("data");
@@ -97,7 +106,7 @@ impl TestApp {
             setup_token_path: setup_token_path.clone(),
             ustreamer_bin: root.join("missing-ustreamer"),
             ffmpeg_bin: root.join("missing-ffmpeg"),
-            v4l2_ctl_bin: root.join("missing-v4l2ctl"),
+            v4l2_ctl_bin: fake_v4l2_ctl(root, v4l2_ctl_script),
             port_base: 19_000,
             retry_interval: Duration::from_secs(5),
             trusted_proxies,
@@ -296,4 +305,14 @@ impl TestApp {
     pub async fn shutdown(self) {
         self.state.shutdown().await;
     }
+}
+
+fn fake_v4l2_ctl(root: &Path, script: Option<&str>) -> PathBuf {
+    let Some(script) = script else {
+        return root.join("missing-v4l2ctl");
+    };
+    let path = root.join("fake-v4l2ctl");
+    fs::write(&path, script).unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+    path
 }

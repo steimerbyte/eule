@@ -53,11 +53,12 @@ updating this file (see `AGENTS.md`).
 | 403 | Forbidden: wrong role, admin-only camera, API key restricted endpoint, missing/invalid CSRF token, cross-origin/fetch-metadata rejection, invalid setup token |
 | 404 | Unknown camera/endpoint/media/log/timelapse token |
 | 405 | Disallowed method on a static/non-API path |
-| 409 | State conflict (setup already completed, setup required, auth disabled where a session action is required) |
+| 409 | State conflict (setup already completed, setup required, auth disabled where a session action is required, PTZ unavailable/disabled on a control request) |
 | 413 | Backup/restore or JSON body too large |
 | 415 | JSON request body sent with a missing or non-`application/json` Content-Type |
 | 416 | Unsatisfiable media byte range (includes `Content-Range: bytes */<size>`) |
 | 429 | Login/setup failed-attempt rate limit exceeded: `{"error":"too many failed attempts; retry after <N> seconds"}` (no `Retry-After` header) |
+| 502 | PTZ upstream control request failed (sanitized generic message) |
 | 503 | Camera capture pipeline unavailable/offline, capture concurrency limit reached, or media job queue busy |
 | 504 | Zip or timelapse job exceeded its configured timeout |
 
@@ -144,8 +145,8 @@ inside `MeResponse.user.capabilities`:
   media list/zip, media file/thumbnail/timelapse-token download,
   `GET /system/stats`, `GET /system/info`, and `POST /auth/password` for its
   own account. Guest gets `403` on every mutation, `/settings*`, `/backup*`,
-  `/apikeys*`, `/logs*`, `/discover/*`, `/auth/settings` and camera control
-  actions.
+  `/apikeys*`, `/logs*`, `/discover/*`, `/auth/settings`, camera actions and
+  `POST /cameras/{id}/ptz`.
 - **Admin-only cameras** (`admin_only: true`): guests do not see them in
   `GET /cameras` and get `403` from every per-camera endpoint (including
   snapshot/stream/media file/thumbnail checks based on the path's camera id).
@@ -209,7 +210,15 @@ The canonical Rust types are in `hub-core`:
 - `AuthSettings`: `{auth_enabled, guest_enabled, guest_username,
   guest_password_set}`.
 - `CameraState`: `{online, motion, paused, recording, last_motion_at,
-  last_error}` (last two nullable).
+  last_error, ptz}` (last two of the top-level fields nullable); `ptz` is a
+  `PtzCapability`.
+- `PtzCapability`: `{available, protocol, detected, reason, detected_at}`;
+  `protocol` is `"onvif"` | `"v4l2"` | `null`, `reason` and `detected_at` are
+  string or `null` (`detected_at` is RFC 3339 UTC). Undetected default:
+  `{available:false, protocol:null, detected:false, reason:null, detected_at:null}`.
+- `PtzSettings`: `{enabled, device_url, profile_token, username, password}`
+  (full config; `password` is write-only). `PtzSettingsPublic`:
+  `{enabled, device_url, profile_token, username, password_set}`.
 - `CameraUrls`: `{snapshot_url, stream_url, state_url}` using `/api/v1` paths.
 - `CameraPublic`: full public camera configuration (see 4.1) plus `urls` and
   `state`.
@@ -325,7 +334,11 @@ defaults:
     "path": "/", "username": "", "password": "", "verify_tls": true,
     "delete_local": false
   },
-  "actions": {"buttons": []}
+  "actions": {"buttons": []},
+  "ptz": {
+    "enabled": true, "device_url": "", "profile_token": "",
+    "username": "", "password": ""
+  }
 }
 ```
 
@@ -392,6 +405,9 @@ Validation rules (`CameraConfig::validate`; all failures are `400`):
 - `actions.buttons`: ≤32 entries; `id` matches `[A-Za-z0-9_-]{1,64}`, unique,
   and must not be the reserved built-in ids `snapshot`, `pause`, `resume`;
   `name` 1..=100; `command` 1..=1024 and not blank; no control characters.
+- `ptz`: optional text fields `device_url` ≤512, `profile_token` ≤256,
+  `username` ≤128, `password` ≤512 (no control characters); a non-empty
+  `device_url` must be an `http|https` URL with non-empty host.
 
 #### Secret handling (redaction and preservation)
 
@@ -399,8 +415,8 @@ Validation rules (`CameraConfig::validate`; all failures are `400`):
   `source_password` with `source_password_set` (bool),
   `notifications.email.password` with `notifications.email.password_set`,
   `notifications.telegram.bot_token` with
-  `notifications.telegram.bot_token_set`, and `upload.password` with
-  `upload.password_set`.
+  `notifications.telegram.bot_token_set`, `upload.password` with
+  `upload.password_set`, and `ptz.password` with `ptz.password_set`.
 - **Guest redaction** (`GET /api/v1/cameras` and `GET /api/v1/cameras/{id}`
   for non-admin roles): secret-bearing configuration fields are cleared to
   `""` while keeping the `CameraPublic` JSON shape: `source_url`,
@@ -408,17 +424,20 @@ Validation rules (`CameraConfig::validate`; all failures are `400`):
   `notifications.webhook.url`, `notifications.webhook.body_template`, all
   `notifications.shell.*` commands, `notifications.email`
   `smtp_host`/`username`/`from`/`to`/`subject`, `upload.host`, `upload.url`,
-  `upload.path`, `upload.username` and each `actions.buttons[].command`.
-  URLs are not partially retained because secrets and tokens can appear in
-  path segments. Non-secret operational flags, `chat_id`/`thread_id`,
-  `*_set` booleans, `urls` and `state` are kept. Admin responses retain all
-  editable configuration values (password fields still replaced by
-  `*_set`).
+  `upload.username` and each `actions.buttons[].command`. The `ptz` block is
+  reset to `{enabled:false, device_url:"", profile_token:"", username:"",
+  password_set:false}` because the ONVIF URL/username/token can carry
+  credentials. URLs are not partially retained because secrets and tokens can
+  appear in path segments. Non-secret operational flags, `chat_id`/`thread_id`,
+  `*_set` booleans, `urls` and `state` (including `state.ptz`) are kept. Admin
+  responses retain all editable configuration values (password fields still
+  replaced by `*_set`).
 - **Updates** (`PUT /cameras/{id}` and `POST /cameras/{id}/notifications/test`
-  config): empty/omitted secret fields preserve the stored secret; non-empty
-  values replace it (`CameraConfig::preserve_secrets_from`). There is no
-  clear-secret flag in v1; clearing requires recreating the camera or changing
-  the value to a new non-empty secret.
+  config): empty/omitted secret fields preserve the stored secret (including
+  `ptz.password`); non-empty values replace it
+  (`CameraConfig::preserve_secrets_from`). There is no clear-secret flag in
+  v1; clearing requires recreating the camera or changing the value to a new
+  non-empty secret.
 - `id`, `created_at`, `updated_at` are server-managed: `POST /cameras` ignores
   incoming `id` (assigns next id) and sets both timestamps; `PUT` ignores
   incoming `id`/timestamps (id comes from the path, `created_at` is preserved,
@@ -724,7 +743,49 @@ stream slots are busy; errors before streaming start are JSON.
 
 ### `GET /api/v1/cameras/{id}/state`
 
-Response `200` `CameraState`; `403`/`404` as above.
+Response `200` `CameraState` (includes the cached PTZ capability in `ptz`);
+`403`/`404` as above.
+
+### `POST /api/v1/cameras/{id}/ptz`
+
+Admin + CSRF (`401` unauthenticated, `403` guest or missing/invalid CSRF;
+admin API keys are allowed). Body:
+
+```json
+{"action": "move", "pan": 0.0, "tilt": 0.0, "zoom": 0.0}
+```
+
+- `action` (required): `detect` | `move` | `stop`; anything else → `400`.
+- `pan`/`tilt`/`zoom`: optional finite numbers in `[-1.0, 1.0]` (default
+  `0.0`), validated for `move` only and ignored by `detect`/`stop`.
+  Out-of-range, non-finite or non-numeric values → `400`. Unknown fields →
+  `400`. `move` with all axes zero is treated as `stop`.
+
+Behavior and detection lifecycle:
+
+- `detect` runs/refreshes PTZ detection on demand (ONVIF PTZ service for
+  `netcam`/`mjpeg`, `v4l2-ctl` `pan_absolute`/`tilt_absolute`/`zoom_absolute`
+  controls for `local`); it is allowed even when `ptz.enabled=false` or the
+  camera is disabled and returns `200` with `detected:true, available:false`
+  and a non-secret `reason` (e.g. `"PTZ deaktiviert"`). Detection also runs in
+  the background (non-blocking) on startup reconciliation and camera
+  create/update; `CameraPublic.state.ptz` exposes the cached capability and
+  `GET /cameras/{id}/state` serves it.
+- `move` sends a continuous PTZ velocity vector (normalized `pan`
+  right-positive, `tilt` up-positive, `zoom` in/out) using the detected
+  protocol; `stop` halts movement. The hub-capture layer also auto-detects
+  when a control arrives before the background probe finished. Both require
+  PTZ to be available.
+
+Response `200 {"ok":true,"ptz":PtzCapability}` (updated capability). Errors:
+`400` invalid action/axis/JSON, `401` unauthenticated, `403` non-admin/CSRF,
+`404` unknown camera, `409` PTZ unavailable or disabled
+(`{"error":"ptz not available: <reason>"}` where `<reason>` is the bounded,
+credential-redacted capability reason), `415` non-JSON content type,
+`502 {"error":"ptz request failed"}` when the upstream ONVIF/V4L2 control
+request fails (generic message; upstream URLs/userinfo/credentials are never
+returned). Guest responses to camera list/get redact the `ptz` config block
+(see 3.1) while `state.ptz` remains visible for read-only UI.
 
 ### `POST /api/v1/cameras/{id}/actions/{action}`
 
@@ -965,3 +1026,11 @@ require cameras to be online).
   overflow must never panic.
 - Log lines endpoint uses allowlisted log names and bounded `lines`; no
   arbitrary path read.
+- **PTZ:** PTZ configuration and `POST /cameras/{id}/ptz` are admin-only. The
+  admin-supplied `ptz.device_url` (like `source_url`) is an
+  admin-authenticated SSRF surface restricted to `http|https`; ONVIF requests
+  carry credentials only in request bodies. `ptz.password` is write-only and
+  never returned (only `ptz.password_set`), guest camera views clear the
+  `ptz` config block, detection reasons are bounded and credential-redacted,
+  upstream PTZ failures return a generic `502` message without URLs/userinfo,
+  and PTZ credentials are never logged.

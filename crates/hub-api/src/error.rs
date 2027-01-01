@@ -58,6 +58,11 @@ impl ApiError {
         Self::new(StatusCode::CONFLICT, message)
     }
 
+    /// 502 Bad Gateway.
+    pub fn bad_gateway(message: impl Into<String>) -> Self {
+        Self::new(StatusCode::BAD_GATEWAY, message)
+    }
+
     /// 413 Payload Too Large.
     pub fn payload_too_large(message: impl Into<String>) -> Self {
         Self::new(StatusCode::PAYLOAD_TOO_LARGE, message)
@@ -210,6 +215,10 @@ impl From<CaptureError> for ApiError {
             CaptureError::InvalidConfig(message) | CaptureError::InvalidArgument(message) => {
                 Self::bad_request(message)
             }
+            CaptureError::PtzUnavailable(reason) => {
+                Self::conflict(format!("ptz not available: {reason}"))
+            }
+            CaptureError::PtzFailed(_) => Self::bad_gateway("ptz request failed"),
             CaptureError::DuplicateDevice { .. } => Self::bad_request(error.to_string()),
             CaptureError::Snapshot(_)
             | CaptureError::Upstream(_)
@@ -246,5 +255,19 @@ mod tests {
         let error = ApiError::from(CaptureError::Busy);
         assert_eq!(error.status(), StatusCode::SERVICE_UNAVAILABLE);
         assert_eq!(error.message(), "capture pipeline is busy");
+    }
+
+    #[test]
+    fn ptz_errors_map_to_conflict_and_generic_bad_gateway() {
+        let unavailable =
+            ApiError::from(CaptureError::PtzUnavailable("PTZ deaktiviert".to_owned()));
+        assert_eq!(unavailable.status(), StatusCode::CONFLICT);
+        assert!(unavailable.message().contains("PTZ deaktiviert"));
+
+        let failed = ApiError::from(CaptureError::PtzFailed(
+            "http://user:secret@192.0.2.50/onvif".to_owned(),
+        ));
+        assert_eq!(failed.status(), StatusCode::BAD_GATEWAY);
+        assert_eq!(failed.message(), "ptz request failed");
     }
 }

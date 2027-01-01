@@ -47,6 +47,16 @@ tree nor in published git history.
 - **Runtime file permissions:** SQLite database, `-wal`/`-shm` sidecars and
   `hub.log` (including rotated `hub.log.1`) are kept owner-only (`0600`)
   independent of the process umask; the unit also sets `UMask=0077`.
+- **PTZ control and ONVIF surface:** PTZ configuration and
+  `POST /api/v1/cameras/{id}/ptz` are admin-only. The admin-supplied
+  `ptz.device_url` (like `source_url`) causes HTTP requests from the hub and is
+  restricted to `http|https`; ONVIF WS-Security credentials travel only in
+  request bodies. `ptz.password` is write-only (`password_set` only), guest
+  camera views clear the `ptz` config block, detection reasons are bounded and
+  credential-redacted, upstream PTZ failures return a generic `502` message
+  without URLs/userinfo, and PTZ credentials are never logged. Residual risk:
+  an admin can point `ptz.device_url` at internal hosts (admin-authenticated
+  SSRF equivalent to source URL configuration).
 
 ## Pre-publication checklist
 

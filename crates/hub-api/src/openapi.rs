@@ -49,9 +49,14 @@ fn schemas() -> Value {
     json!({
         "Error": {"type": "object", "required": ["error"], "properties": {"error": {"type": "string"}}},
         "Settings": {"type": "object", "description": "Global hub settings document (general, storage, system)."},
-        "CameraConfig": {"type": "object", "description": "Full camera configuration; secrets are write-only."},
-        "CameraPublic": {"type": "object", "description": "Redacted camera configuration with urls and runtime state."},
-        "CameraState": {"type": "object", "properties": {"online": {"type": "boolean"}, "motion": {"type": "boolean"}, "paused": {"type": "boolean"}, "recording": {"type": "boolean"}, "last_motion_at": {"type": "string", "nullable": true}, "last_error": {"type": "string", "nullable": true}}},
+        "CameraConfig": {"type": "object", "description": "Full camera configuration; secrets are write-only.", "properties": {"ptz": {"$ref": "#/components/schemas/PtzSettings"}}},
+        "CameraPublic": {"type": "object", "description": "Redacted camera configuration with urls and runtime state.", "properties": {"ptz": {"$ref": "#/components/schemas/PtzSettingsPublic"}, "state": {"$ref": "#/components/schemas/CameraState"}}},
+        "CameraState": {"type": "object", "properties": {"online": {"type": "boolean"}, "motion": {"type": "boolean"}, "paused": {"type": "boolean"}, "recording": {"type": "boolean"}, "last_motion_at": {"type": "string", "nullable": true}, "last_error": {"type": "string", "nullable": true}, "ptz": {"$ref": "#/components/schemas/PtzCapability"}}},
+        "PtzSettings": {"type": "object", "properties": {"enabled": {"type": "boolean"}, "device_url": {"type": "string"}, "profile_token": {"type": "string"}, "username": {"type": "string"}, "password": {"type": "string", "writeOnly": true}}},
+        "PtzSettingsPublic": {"type": "object", "properties": {"enabled": {"type": "boolean"}, "device_url": {"type": "string"}, "profile_token": {"type": "string"}, "username": {"type": "string"}, "password_set": {"type": "boolean"}}},
+        "PtzCapability": {"type": "object", "properties": {"available": {"type": "boolean"}, "protocol": {"type": "string", "enum": ["onvif", "v4l2"], "nullable": true}, "detected": {"type": "boolean"}, "reason": {"type": "string", "nullable": true}, "detected_at": {"type": "string", "nullable": true}}},
+        "PtzRequest": {"type": "object", "required": ["action"], "additionalProperties": false, "properties": {"action": {"type": "string", "enum": ["detect", "move", "stop"]}, "pan": {"type": "number", "minimum": -1, "maximum": 1, "nullable": true}, "tilt": {"type": "number", "minimum": -1, "maximum": 1, "nullable": true}, "zoom": {"type": "number", "minimum": -1, "maximum": 1, "nullable": true}}},
+        "PtzResponse": {"type": "object", "required": ["ok", "ptz"], "properties": {"ok": {"type": "boolean"}, "ptz": {"$ref": "#/components/schemas/PtzCapability"}}},
         "EventRecord": {"type": "object", "properties": {"id": {"type": "integer"}, "camera_id": {"type": "integer"}, "type": {"type": "string", "enum": ["motion", "snapshot", "movie", "action"]}, "started_at": {"type": "string"}, "ended_at": {"type": "string", "nullable": true}, "details": {"type": "string"}, "picture_path": {"type": "string", "nullable": true}, "movie_path": {"type": "string", "nullable": true}}},
         "MediaItem": {"type": "object", "properties": {"path": {"type": "string"}, "name": {"type": "string"}, "kind": {"type": "string"}, "size_bytes": {"type": "integer"}, "mtime": {"type": "integer"}, "date": {"type": "string"}, "duration_seconds": {"type": "number"}, "thumbnail_url": {"type": "string"}, "url": {"type": "string"}}},
         "MediaPage": {"type": "object", "properties": {"items": {"type": "array", "items": {"$ref": "#/components/schemas/MediaItem"}}, "next_cursor": {"type": "string", "nullable": true}}},
@@ -104,6 +109,7 @@ fn paths() -> Value {
         "/api/v1/cameras/{id}/snapshot.jpg": {"get": binary_op("Current JPEG snapshot", "cameras")},
         "/api/v1/cameras/{id}/stream.mjpg": {"get": binary_op("Live MJPEG stream proxy", "cameras")},
         "/api/v1/cameras/{id}/state": {"get": op_with_path("Camera runtime state", "cameras", "CameraState", "id")},
+        "/api/v1/cameras/{id}/ptz": {"post": ptz_op()},
         "/api/v1/cameras/{id}/actions/{action}": {"post": op_with_params("Run built-in or custom camera action", "cameras", "ok", &["id", "action"])},
         "/api/v1/cameras/{id}/events": {"get": op_with_path("List camera events (newest first)", "cameras", "ok", "id")},
         "/api/v1/cameras/{id}/notifications/test": {"post": op_with_path("Test a notification or upload config", "cameras", "ok", "id")},
@@ -173,6 +179,24 @@ fn op_with_params(summary: &str, tag: &str, schema: &str, params: &[&str]) -> Va
         object.insert("parameters".to_owned(), path_parameters(params));
     }
     value
+}
+
+fn ptz_op() -> Value {
+    json!({
+        "summary": "Detect, move or stop camera PTZ (admin, CSRF)",
+        "tags": ["cameras"],
+        "parameters": path_parameters(&["id"]),
+        "requestBody": {
+            "required": true,
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/PtzRequest"}}}
+        },
+        "responses": {
+            "200": {"description": "OK", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/PtzResponse"}}}},
+            "400": error_response(), "401": error_response(), "403": error_response(),
+            "404": error_response(), "409": error_response(), "415": error_response(),
+            "502": error_response()
+        }
+    })
 }
 
 fn op_with_query(summary: &str, tag: &str, schema: &str, params: &[&str]) -> Value {

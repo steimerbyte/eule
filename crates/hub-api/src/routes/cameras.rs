@@ -25,6 +25,37 @@ pub struct NotificationTestRequest {
     config: Option<serde_json::Value>,
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PtzRequest {
+    action: String,
+    #[serde(default)]
+    pan: Option<f64>,
+    #[serde(default)]
+    tilt: Option<f64>,
+    #[serde(default)]
+    zoom: Option<f64>,
+}
+
+impl PtzRequest {
+    fn move_axes(&self) -> Result<(f64, f64, f64), ApiError> {
+        Ok((
+            validate_axis("pan", self.pan.unwrap_or(0.0))?,
+            validate_axis("tilt", self.tilt.unwrap_or(0.0))?,
+            validate_axis("zoom", self.zoom.unwrap_or(0.0))?,
+        ))
+    }
+}
+
+fn validate_axis(name: &str, value: f64) -> Result<f64, ApiError> {
+    if !value.is_finite() || !(-1.0..=1.0).contains(&value) {
+        return Err(ApiError::bad_request(format!(
+            "invalid {name}: must be a finite number between -1 and 1 (got {value})"
+        )));
+    }
+    Ok(value)
+}
+
 pub async fn list_cameras(
     State(state): State<AppState>,
     Auth(auth): Auth,
@@ -240,6 +271,30 @@ pub async fn camera_state(
     let id = parse_camera_id(&id_text)?;
     let _camera = camera_for_read(&state, &auth, id)?;
     ok(&state.camera_state(id).await)
+}
+
+pub async fn ptz(
+    State(state): State<AppState>,
+    Auth(auth): Auth,
+    Path(id_text): Path<String>,
+    JsonBody(request): JsonBody<PtzRequest>,
+) -> Result<Response, ApiError> {
+    auth.require_admin()?;
+    let id = parse_camera_id(&id_text)?;
+    let camera = state
+        .store
+        .get_camera(id)?
+        .ok_or_else(|| ApiError::not_found("camera not found"))?;
+    let capability = match request.action.as_str() {
+        "detect" => state.capture.ptz_detect(&camera).await,
+        "move" => {
+            let (pan, tilt, zoom) = request.move_axes()?;
+            state.capture.ptz_move(&camera, pan, tilt, zoom).await?
+        }
+        "stop" => state.capture.ptz_stop(&camera).await?,
+        _ => return Err(ApiError::bad_request("action must be detect, move or stop")),
+    };
+    ok(&json!({"ok": true, "ptz": capability}))
 }
 
 pub async fn events(

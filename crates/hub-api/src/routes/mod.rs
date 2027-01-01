@@ -89,6 +89,7 @@ fn camera_routes() -> Router<AppState> {
         .route("/api/v1/cameras/{id}/snapshot.jpg", get(cameras::snapshot))
         .route("/api/v1/cameras/{id}/stream.mjpg", get(cameras::stream))
         .route("/api/v1/cameras/{id}/state", get(cameras::camera_state))
+        .route("/api/v1/cameras/{id}/ptz", post(cameras::ptz))
         .route(
             "/api/v1/cameras/{id}/actions/{action}",
             post(cameras::action),
