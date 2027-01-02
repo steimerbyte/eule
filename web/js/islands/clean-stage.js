@@ -5,8 +5,9 @@
 // V toggles native fullscreen on the stage.
 import { el, esc, loadImageWithRetry } from '../dom.js';
 import { icon } from '../icons.js';
-import { isAdmin as isAdminRole } from '../store.js';
+import { isAdmin as isAdminRole, store } from '../store.js';
 import { createJoystickPanel } from './ptz-joystick.js';
+import { createVoiceControl } from './voice-ptt.js';
 
 const MIN_SCALE = 1;
 const MAX_SCALE = 8;
@@ -57,6 +58,8 @@ export function openCleanStage({
 
   let destroyed = false;
   let joystick = null;
+  let voiceDock = null;
+  let voiceControl = null;
   let scale = 1;
   let tx = 0;
   let ty = 0;
@@ -436,12 +439,22 @@ export function openCleanStage({
       hudTimer = null;
       setHudVisible(false);
       joystick?.setSuspended(true);
+      voiceControl?.setSuspended(true);
+      if (voiceDock) {
+        voiceDock.inert = true;
+        voiceDock.setAttribute('aria-hidden', 'true');
+      }
       if (overlay.contains(document.activeElement) && document.activeElement !== overlay) {
         overlay.focus({ preventScroll: true });
       }
     } else {
       hud.removeAttribute('aria-hidden');
       joystick?.setSuspended(false);
+      if (voiceDock) {
+        voiceDock.inert = false;
+        voiceDock.removeAttribute('aria-hidden');
+      }
+      voiceControl?.setSuspended(false);
       showHud();
     }
     updateUiToggle();
@@ -746,7 +759,7 @@ export function openCleanStage({
   overlay.addEventListener('pointermove', (event) => {
     if (!event.isTrusted || uiLocked) return;
     if (event.pointerType === 'touch') return;
-    if (event.target instanceof Element && event.target.closest('[data-clean-hud], [data-joystick-panel]')) return;
+    if (event.target instanceof Element && event.target.closest('[data-clean-hud], [data-joystick-panel], [data-clean-voice]')) return;
     const now = performance.now();
     if (now - lastHudShow > 120) {
       lastHudShow = now;
@@ -756,7 +769,7 @@ export function openCleanStage({
   overlay.addEventListener('pointerdown', (event) => {
     if (!event.isTrusted || uiLocked) return;
     if (event.pointerType === 'touch'
-      && !(event.target instanceof Element && event.target.closest('[data-clean-hud], [data-joystick-panel]'))) {
+      && !(event.target instanceof Element && event.target.closest('[data-clean-hud], [data-joystick-panel], [data-clean-voice]'))) {
       showHud();
     }
   }, { passive: true });
@@ -891,6 +904,19 @@ export function openCleanStage({
     onModeChange: handleJoystickMode,
   });
   overlay.appendChild(joystick.element);
+
+  // ---------- push-to-talk voice dock (bottom-left, admin + state.voice only) ----------
+  if (admin && camera?.state?.voice && typeof camera.state.voice === 'object') {
+    voiceDock = el('<div class="clean-voice" data-clean-voice></div>');
+    voiceControl = createVoiceControl({
+      camera,
+      variant: 'dock',
+      isAdmin: admin,
+      csrfToken: store.state.csrfToken,
+    });
+    voiceDock.appendChild(voiceControl.element);
+    overlay.appendChild(voiceDock);
+  }
   updateJoystickToggle();
   updateUiToggle();
   updateFullscreenToggle();
@@ -941,6 +967,10 @@ export function openCleanStage({
     snapshotRetry = null;
     joystick?.destroy();
     joystick = null;
+    voiceControl?.destroy();
+    voiceControl = null;
+    voiceDock?.remove();
+    voiceDock = null;
     document.removeEventListener('keydown', onKeyDown, true);
     window.removeEventListener('resize', onResize);
     window.visualViewport?.removeEventListener('resize', onResize);

@@ -85,6 +85,9 @@ const PATHS = {
   fileText: '<path d="M14 2.5H6.5a2 2 0 0 0-2 2v15a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2V8Z"/><path d="M14 2.5V8h5.5M8.5 12.5h7M8.5 16.5h7"/>',
   joystick: '<circle cx="12" cy="5.5" r="2.8"/><path d="M12 8.3V15"/><path d="M7.2 20h9.6a2 2 0 0 0 2-2.2c-.4-2-3-3.3-6.8-3.3s-6.4 1.3-6.8 3.3A2 2 0 0 0 7.2 20Z"/>',
   center: '<circle cx="12" cy="12" r="6.5"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/><circle cx="12" cy="12" r="1.5" fill="currentColor" stroke="none"/>',
+  mic: '<rect x="9" y="2.5" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0"/><path d="M12 17.5v4M8.5 21.5h7"/>',
+  micOff: '<path d="M9 9v2a3 3 0 0 0 5.1 2.1M15 9.5V5.5a3 3 0 0 0-5.6-1.5"/><path d="M5.5 11a6.5 6.5 0 0 0 10.2 5.3"/><path d="M18.5 11a6.5 6.5 0 0 0-.5-2.5"/><path d="M12 17.5v4M8.5 21.5h7"/><path d="m3 3 18 18"/>',
+  speaker: '<path d="M11 5 6.5 8.5H3.5a1 1 0 0 0-1 1v5a1 1 0 0 0 1 1h3L11 19V5Z"/><path d="M15 9.5a3.5 3.5 0 0 1 0 5M17.8 7a7.2 7.2 0 0 1 0 10"/>',
 };
 
 export function icon(name, className = '') {

@@ -16,6 +16,7 @@ const TABS = [
   { id: 'streaming', label: 'Streaming', icon: 'video' },
   { id: 'overlay', label: 'Overlay', icon: 'layers' },
   { id: 'ptz', label: 'PTZ', icon: 'joystick' },
+  { id: 'voice', label: 'Sprache', icon: 'mic' },
   { id: 'motion', label: 'Bewegung', icon: 'activity' },
   { id: 'pictures', label: 'Standbilder', icon: 'image' },
   { id: 'movies', label: 'Videos', icon: 'film' },
@@ -105,6 +106,10 @@ function normalizeCamera(raw) {
   cam.streaming = { enabled: true, framerate: 15, quality: 75, resize_percent: 100, motion_optimized: true, ...(cam.streaming || {}) };
   cam.overlay = { left: '', right: '%Y-%m-%d %H:%M:%S', scale: 1, ...(cam.overlay || {}) };
   cam.ptz = { enabled: true, device_url: '', profile_token: '', username: '', ...(cam.ptz || {}) };
+  // Only normalize voice when the backend exposes the config group (old backends reject unknown PUT fields).
+  if (cam.voice && typeof cam.voice === 'object') {
+    cam.voice = { ...cam.voice, output: cam.voice.output === 'camera' ? 'camera' : 'system' };
+  }
   cam.pictures = {
     enabled: true, mode: 'motion-triggered', interval_seconds: 60, quality: 85,
     filename_template: '%Y-%m-%d/%H-%M-%S', preserve_days: 0, manual_snapshot: true,
@@ -337,6 +342,105 @@ function tabPtzHtml(cam) {
     </div>`;
 }
 
+function speakerProtocolLabel(protocol) {
+  if (protocol === 'onvif') return 'ONVIF';
+  if (protocol === 'system') return 'System';
+  return '';
+}
+
+function voiceStatusHtml(cam) {
+  const state = cam.state?.voice && typeof cam.state.voice === 'object' ? cam.state.voice : null;
+  const sys = state?.system_speaker && typeof state.system_speaker === 'object' ? state.system_speaker : null;
+  const camSpk = state?.camera_speaker && typeof state.camera_speaker === 'object' ? state.camera_speaker : null;
+  const sysAt = sys?.detected_at ? `<span class="text-xs muted">${esc(fmtRelative(sys.detected_at))}</span>` : '';
+  const camAt = camSpk?.detected_at ? `<span class="text-xs muted">${esc(fmtRelative(camSpk.detected_at))}</span>` : '';
+  let sysBadge;
+  if (!sys) {
+    sysBadge = `<span class="badge badge-muted">${icon('clock')}<span>Systemlautsprecher wird geprüft …</span></span>`;
+  } else if (sys.available === true) {
+    const proto = speakerProtocolLabel(sys.protocol);
+    sysBadge = `<span class="badge badge-success">${icon('checkCircle')}<span>Systemlautsprecher verfügbar${proto ? ` (${esc(proto)})` : ''}</span></span>`;
+  } else {
+    sysBadge = `<span class="badge badge-danger">${icon('alertCircle')}<span>Kein Systemlautsprecher verfügbar</span></span>`;
+  }
+  let camBadge;
+  if (!camSpk) {
+    camBadge = `<span class="badge badge-muted">${icon('clock')}<span>Kamera-Lautsprecher wird erkannt …</span></span>`;
+  } else if (camSpk.available === true && camSpk.detected === true) {
+    const proto = speakerProtocolLabel(camSpk.protocol);
+    camBadge = `<span class="badge badge-success">${icon('checkCircle')}<span>Kamera-Lautsprecher erkannt${proto ? ` (${esc(proto)})` : ''}</span></span>`;
+  } else if (camSpk.available === true) {
+    camBadge = `<span class="badge badge-muted">${icon('alertCircle')}<span>Kamera-Lautsprecher nicht erkannt</span></span>`;
+  } else if (camSpk.detected === true) {
+    camBadge = `<span class="badge badge-motion">${icon('alertCircle')}<span>Kamera-Lautsprecher nicht verfügbar</span></span>`;
+  } else {
+    camBadge = `<span class="badge badge-muted">${icon('alertCircle')}<span>Kein Kamera-Lautsprecher erkannt</span></span>`;
+  }
+  const sysReason = sys && sys.available !== true && sys.reason
+    ? `<div class="text-xs muted" style="margin-top:6px">${esc(sys.reason)}</div>`
+    : '';
+  const camReason = camSpk?.reason
+    ? `<div class="text-xs muted" style="margin-top:6px">${esc(camSpk.reason)}</div>`
+    : '';
+  const activeLabel = state?.active
+    ? `Sprachausgabe derzeit aktiv${state.active_output ? ` (${state.active_output === 'camera' ? 'Kamera-Lautsprecher' : 'Systemlautsprecher'})` : ''}.`
+    : '';
+  const playbackDeferred = !camSpk || camSpk.available !== true;
+  return `
+    <div class="stack-3">
+      <div>
+        <div class="flex wrap" style="gap:8px;align-items:center">
+          <span class="text-sm" style="font-weight:600">Systemlautsprecher</span>
+          ${sysBadge}
+          ${sysAt}
+        </div>
+        ${sysReason}
+      </div>
+      <div>
+        <div class="flex wrap" style="gap:8px;align-items:center">
+          <span class="text-sm" style="font-weight:600">Kamera-Lautsprecher</span>
+          ${camBadge}
+          ${camAt}
+        </div>
+        ${camReason}
+      </div>
+      ${activeLabel ? `<div class="text-xs muted">${esc(activeLabel)}</div>` : ''}
+      ${playbackDeferred ? `<div class="alert alert-info">${icon('info')}<div>Die Wiedergabe über den Kamera-Lautsprecher ist in v1 noch nicht verfügbar – die Erkennung wird bereits angezeigt. Die Option „Lautsprecher der Kamera“ wird automatisch freigeschaltet, sobald die Wiedergabe unterstützt wird.</div></div>` : ''}
+    </div>`;
+}
+
+function tabVoiceHtml(cam) {
+  const state = cam.state?.voice && typeof cam.state.voice === 'object' ? cam.state.voice : null;
+  const camSpk = state?.camera_speaker && typeof state.camera_speaker === 'object' ? state.camera_speaker : {};
+  const camAvailable = camSpk.available === true;
+  const storedOutput = cam.voice?.output === 'camera' ? 'camera' : 'system';
+  const camLabel = camAvailable
+    ? 'Lautsprecher der Kamera'
+    : (camSpk.detected === true ? 'Lautsprecher der Kamera (nicht verfügbar)' : 'Lautsprecher der Kamera (nicht erkannt)');
+  const selectId = nextId();
+  return `
+    <div class="settings-panel">
+      ${sectionCard('Sprachausgabe-Status', 'speaker', `
+        <div data-voice-status>${voiceStatusHtml(cam)}</div>
+        <div class="flex wrap" style="margin-top:16px;align-items:center;gap:10px">
+          <button type="button" class="btn btn-sm" data-action="voice-detect">${icon('refresh')}<span>Erneut erkennen</span></button>
+          <span class="text-xs muted">Startet die Lautsprecher-Erkennung erneut.</span>
+        </div>`)}
+      ${sectionCard('Standard-Ausgabe', 'mic', `
+        <div class="form-grid">
+          <div class="field span-2">
+            <label class="field-label" for="${selectId}">Ausgabegerät</label>
+            <select class="select" id="${selectId}" name="voice.output">
+              <option value="system" ${storedOutput === 'system' ? 'selected' : ''}>Systemlautsprecher (Server)</option>
+              <option value="camera"${camAvailable ? '' : ' disabled'} ${storedOutput === 'camera' ? 'selected' : ''} title="${esc(camSpk.reason || camLabel)}">${esc(camLabel)}</option>
+            </select>
+            <div class="field-hint">Standard-Ausgabe für diese Kamera. In der Live-Ansicht kann die Ausgabe für die aktuelle Sitzung geändert werden. Audio wird nur während des Drückens übertragen und nicht gespeichert.</div>
+            ${!camAvailable ? '<div class="field-hint">Die Wiedergabe über den Kamera-Lautsprecher ist in v1 noch nicht verfügbar; die Option wird automatisch freigeschaltet, sobald die Wiedergabe unterstützt wird.</div>' : ''}
+          </div>
+        </div>`)}
+    </div>`;
+}
+
 function tabMotionHtml(cam) {
   const m = cam.motion;
   return `
@@ -529,6 +633,7 @@ function tabContentHtml(tabId, cam) {
     case 'streaming': return tabStreamingHtml(cam);
     case 'overlay': return tabOverlayHtml(cam);
     case 'ptz': return tabPtzHtml(cam);
+    case 'voice': return tabVoiceHtml(cam);
     case 'motion': return tabMotionHtml(cam);
     case 'pictures': return tabPicturesHtml(cam);
     case 'movies': return tabMoviesHtml(cam);
@@ -573,8 +678,10 @@ export async function render(ctx) {
   let cam = normalizeCamera(Array.isArray(raw) ? raw[0] : (raw?.camera || raw));
   if (signal?.aborted) return { node: el('<div></div>') };
 
+  const hasVoiceConfig = Boolean(cam.voice && typeof cam.voice === 'object');
+  const visibleTabs = TABS.filter((tab) => tab.id !== 'voice' || hasVoiceConfig);
   const tabParam = ctx.params.tab || 'general';
-  const tabId = TABS.some((t) => t.id === tabParam) ? tabParam : 'general';
+  const tabId = visibleTabs.some((t) => t.id === tabParam) ? tabParam : 'general';
 
   const node = el(`
     <div>
@@ -596,7 +703,7 @@ export async function render(ctx) {
       </div>
 
       <nav class="tabs settings-tabs" role="tablist" aria-label="Kamera-Einstellungen">
-        ${TABS.map((tab) => `
+        ${visibleTabs.map((tab) => `
           <a class="tab" role="tab" href="/cameras/${encodeURIComponent(cam.id)}/${tab.id}" data-tab-link="${tab.id}"
              aria-selected="${tab.id === tabId}" tabindex="${tab.id === tabId ? '0' : '-1'}">
             ${icon(tab.icon)}<span>${esc(tab.label)}</span>
@@ -635,6 +742,7 @@ export async function render(ctx) {
   let dirty = false;
   let saving = false;
   let destroyed = false;
+  let detectBusy = false;
 
   function collectActions() {
     const rows = panelEl.querySelectorAll('[data-action-row]');
@@ -797,6 +905,32 @@ export async function render(ctx) {
       const empty = panelEl.querySelector('[data-actions-empty]');
       if (empty) empty.hidden = Boolean(list?.querySelector('[data-action-row]'));
       updateDirty();
+      return;
+    }
+    const detectBtn = target.closest('[data-action="voice-detect"]');
+    if (detectBtn) {
+      if (detectBusy) return;
+      detectBusy = true;
+      setBusy(detectBtn, true);
+      (async () => {
+        try {
+          await api(`/cameras/${encodeURIComponent(id)}/voice/detect`, { method: 'POST' });
+          const fresh = await api(`/cameras/${encodeURIComponent(id)}`);
+          if (destroyed) return;
+          const freshCam = Array.isArray(fresh) ? fresh[0] : (fresh?.camera || fresh);
+          if (freshCam?.state?.voice && typeof freshCam.state.voice === 'object') {
+            cam.state = { ...(cam.state || {}), voice: freshCam.state.voice };
+          }
+          const statusSlot = panelEl.querySelector('[data-voice-status]');
+          if (statusSlot) statusSlot.innerHTML = voiceStatusHtml(cam);
+          toastSuccess('Lautsprecher-Erkennung aktualisiert.');
+        } catch (err) {
+          if (!destroyed) toastError(err?.message || 'Lautsprecher-Erkennung fehlgeschlagen.');
+        } finally {
+          detectBusy = false;
+          if (detectBtn.isConnected) setBusy(detectBtn, false);
+        }
+      })();
       return;
     }
     const snapshotBtn = target.closest('[data-action="snapshot-now"]');

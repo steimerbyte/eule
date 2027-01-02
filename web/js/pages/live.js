@@ -8,6 +8,7 @@ import { toastSuccess, toastError } from '../toast.js';
 import { fmtRelative, fmtDateTime as fmtDT } from '../format.js';
 import { createSystemWidget } from '../islands/system-widget.js';
 import { openCleanStage } from '../islands/clean-stage.js';
+import { createVoiceControl } from '../islands/voice-ptt.js';
 
 const TYPE_LABELS = { local: 'Lokal', netcam: 'Netzwerk', mjpeg: 'MJPEG' };
 
@@ -509,6 +510,7 @@ export async function render(ctx) {
 
   let cleanupFns = [() => widget.destroy()];
   let gridApi = null;
+  let voiceControl = null;
   let cameras = [];
   let pollTimer = null;
   let destroyed = false;
@@ -612,6 +614,10 @@ export async function render(ctx) {
           <div class="single-layout">
             <div class="single-stage" data-single-stage></div>
             <aside class="single-side">
+              <section class="card voice-card" data-voice-card hidden>
+                <div class="card-header"><h2 class="card-title">${icon('mic')}<span>Sprache</span></h2></div>
+                <div class="card-body" data-voice-slot></div>
+              </section>
               <section class="card">
                 <div class="card-header"><h2 class="card-title">${icon('sliders')}<span>Aktionen</span></h2></div>
                 <div class="card-body" data-single-dock></div>
@@ -636,7 +642,30 @@ export async function render(ctx) {
     }
   }
 
+  function updateVoiceCard(content, cam, admin) {
+    const card = content.querySelector('[data-voice-card]');
+    const slot = content.querySelector('[data-voice-slot]');
+    if (!card || !slot) return;
+    const hasVoice = Boolean(admin && cam?.state?.voice && typeof cam.state.voice === 'object');
+    if (!hasVoice) {
+      card.hidden = true;
+      return;
+    }
+    if (!voiceControl) {
+      voiceControl = createVoiceControl({
+        camera: cam,
+        variant: 'card',
+        isAdmin: admin,
+        csrfToken: store.state.csrfToken,
+      });
+      slot.appendChild(voiceControl.element);
+    }
+    card.hidden = false;
+    voiceControl.update(cam);
+  }
+
   function updateSingleSide(content, cam, admin) {
+    updateVoiceCard(content, cam, admin);
     const dock = content.querySelector('[data-single-dock]');
     const info = content.querySelector('[data-single-info]');
     if (!dock || !info) return;
@@ -797,6 +826,7 @@ export async function render(ctx) {
   cleanupFns.push(() => clearInterval(pollTimer));
   cleanupFns.push(() => document.removeEventListener('visibilitychange', onVisibility));
   cleanupFns.push(() => gridApi?.destroy());
+  cleanupFns.push(() => { voiceControl?.destroy(); voiceControl = null; });
 
   return {
     node,
