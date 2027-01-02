@@ -57,6 +57,49 @@ tree nor in published git history.
   without URLs/userinfo, and PTZ credentials are never logged. Residual risk:
   an admin can point `ptz.device_url` at internal hosts (admin-authenticated
   SSRF equivalent to source URL configuration).
+- **Built-in TLS and secure context:** browser microphone capture
+  (`getUserMedia`) requires a secure context (`https://` or `localhost`), so
+  remote voice push-to-talk requires HTTPS. The hub can terminate TLS itself
+  via `CAMERA_HUB_TLS_CERT` and `CAMERA_HUB_TLS_KEY` (PEM file paths; both set
+  or both unset—one set, unreadable, or invalid PEM fails startup fast; the
+  private key is never logged). The listener uses rustls (ring provider,
+  TLS 1.2/1.3), ALPN `http/1.1`, and a 10 s handshake timeout; existing
+  `ConnectInfo<SocketAddr>` peer extraction (login rate limiting) works for
+  plain and TLS connections. When built-in TLS is enabled, session cookies
+  always carry `Secure`, responses include
+  `Strict-Transport-Security: max-age=31536000` (no `includeSubDomains`), and
+  the voice WebSocket requires an `https://` Origin. Behind a trusted reverse
+  proxy, the proxy IP/CIDR must be in `CAMERA_HUB_TRUSTED_PROXIES` and
+  forwarded proto headers are honored (direct TLS always counts as HTTPS).
+- **Voice output WebSocket security:** `/api/v1/cameras/{id}/voice/stream` is
+  restricted to an admin browser session (API keys rejected with `403`),
+  requires a present strict `Origin` whose scheme matches the request TLS mode
+  and whose host:port matches `Host`, rejects `Sec-Fetch-Site: cross-site`,
+  and verifies the session CSRF token (constant-time) in the first `start`
+  frame within 5 s (skipped only in explicit auth-off mode). Limits: 4
+  concurrent sessions (including pending upgrades), 8 KiB per binary frame,
+  4 MiB total audio, 60 s max duration, 5 s idle timeout. The session is
+  revalidated against `hub-auth` every ~2 s; logout/expiry/demotion closes
+  with `unauthorized`/`4401` and stops playback. Audio is streamed to the
+  fixed ffmpeg pulse-sink argv built from `pactl` output (sink name restricted
+  to non-whitespace/control characters; camera label sanitized and truncated)
+  and is never persisted or logged; INFO logs contain only `camera_id`,
+  `output`, `username`, `duration_ms` and `bytes_in`—never cookies, CSRF
+  tokens, audio bytes, credentials or URLs. Residual risk: like PTZ,
+  admin-only `POST /voice/detect` probes camera-supplied ONVIF URLs and is an
+  admin-authenticated SSRF equivalent; detection reasons are bounded and
+  credential/URL-redacted, and camera-speaker playback is not implemented in
+  v1.
+- **Security headers:** `Permissions-Policy` is
+  `camera=(), microphone=(self), geolocation=()` (microphone limited to the
+  same origin). CSP keeps `script-src 'self'` strict and sets
+  `connect-src 'self' ws: wss:` so the same-origin voice WebSocket works in
+  all browsers (the origin gate, admin session and CSRF frame check enforce
+  same-origin use). HSTS is emitted only when the built-in TLS listener is
+  active.
+- **Memory hardening:** the systemd unit sets `MemoryHigh=640M` to bound hub
+  memory; voice/WebSocket buffers are bounded (4 sessions × 8 KiB frames,
+  4 MiB total audio cap per session).
 
 ## Pre-publication checklist
 

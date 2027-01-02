@@ -79,7 +79,9 @@ updating this file (see `AGENTS.md`).
 - **CSRF**: cookie-authenticated mutations (`POST`, `PUT`, `PATCH`, `DELETE`)
   must send `X-CSRF-Token` equal to the `csrf_token` returned by
   `/api/v1/me` (and by `POST /setup` and `POST /auth/login`). Missing or wrong
-  token returns `403 {"error":"invalid csrf token"}`.
+  token returns `403 {"error":"invalid csrf token"}`. The voice WebSocket
+  cannot set headers; its first frame carries the same `csrf_token` (see
+  `GET /api/v1/cameras/{id}/voice/stream`).
   CSRF is **exempt** only for:
   - `POST /api/v1/setup` and `POST /api/v1/auth/login` (no session exists yet),
   - requests authenticated by API key (header auth, see 2.4).
@@ -150,6 +152,10 @@ inside `MeResponse.user.capabilities`:
 - **Admin-only cameras** (`admin_only: true`): guests do not see them in
   `GET /cameras` and get `403` from every per-camera endpoint (including
   snapshot/stream/media file/thumbnail checks based on the path's camera id).
+- **Voice output**: `POST /cameras/{id}/voice/detect` is admin-only (API keys
+  allowed); `GET /cameras/{id}/voice/stream` (WebSocket) requires an admin
+  **browser session** (API keys are rejected). Guests get `403` on both and
+  guest camera views omit `voice` and `state.voice` (see 3.1).
 - **Setup-required state** (no admin account yet): only
   `GET /health`, `GET /manifest`, `GET /openapi.json`, `GET /setup/status`,
   `POST /setup`, `GET /me` and the static SPA are usable. Other API endpoints
@@ -210,8 +216,9 @@ The canonical Rust types are in `hub-core`:
 - `AuthSettings`: `{auth_enabled, guest_enabled, guest_username,
   guest_password_set}`.
 - `CameraState`: `{online, motion, paused, recording, last_motion_at,
-  last_error, ptz}` (last two of the top-level fields nullable); `ptz` is a
-  `PtzCapability`.
+  last_error, ptz, voice?}` (last two of the top-level fields nullable);
+  `ptz` is a `PtzCapability`; `voice` is an admin-only `VoiceState` omitted
+  for guests.
 - `PtzCapability`: `{available, protocol, detected, reason, detected_at}`;
   `protocol` is `"onvif"` | `"v4l2"` | `null`, `reason` and `detected_at` are
   string or `null` (`detected_at` is RFC 3339 UTC). Undetected default:
@@ -219,6 +226,16 @@ The canonical Rust types are in `hub-core`:
 - `PtzSettings`: `{enabled, device_url, profile_token, username, password}`
   (full config; `password` is write-only). `PtzSettingsPublic`:
   `{enabled, device_url, profile_token, username, password_set}`.
+- `VoiceOutput`: `"system"` | `"camera"` (default `"system"`).
+  `VoiceProtocol`: `"system"` | `"onvif"`. `VoiceSettings` / `VoiceSettingsPublic`:
+  `{output}`. `VoiceCapability`: `{available, protocol, detected, reason,
+  detected_at}` (`protocol`/`reason`/`detected_at` nullable; `reason` is a
+  bounded, credential-redacted message). `VoiceState`: `{active,
+  active_output, system_speaker, camera_speaker}` (`active_output` is a
+  `VoiceOutput` or `null`; the capability objects are both always present).
+  Undetected default capability:
+  `{available:false, protocol:null, detected:false, reason:null,
+  detected_at:null}`.
 - `CameraUrls`: `{snapshot_url, stream_url, state_url}` using `/api/v1` paths.
 - `CameraPublic`: full public camera configuration (see 4.1) plus `urls` and
   `state`.
@@ -338,9 +355,17 @@ defaults:
   "ptz": {
     "enabled": true, "device_url": "", "profile_token": "",
     "username": "", "password": ""
-  }
+  },
+  "voice": {"output": "system"}
 }
 ```
+
+`voice.output` defaults to `"system"`; the default `VoiceSettings` is skipped
+on serialization (`CameraConfig` JSON omits `"voice"` when it equals the
+default), while `CameraPublic.voice` is always present for admins. In v1
+`voice.output = "camera"` is rejected by validation (`400 invalid
+voice.output: camera speaker output is not supported in v1`); camera-speaker
+playback is detection-only in v1.
 
 Enum values:
 
@@ -408,6 +433,8 @@ Validation rules (`CameraConfig::validate`; all failures are `400`):
 - `ptz`: optional text fields `device_url` ≤512, `profile_token` ≤256,
   `username` ≤128, `password` ≤512 (no control characters); a non-empty
   `device_url` must be an `http|https` URL with non-empty host.
+- `voice`: only `output` (`system` | `camera`); unknown fields rejected;
+  `camera` is rejected in v1 (see 3.1).
 
 #### Secret handling (redaction and preservation)
 
@@ -743,8 +770,9 @@ stream slots are busy; errors before streaming start are JSON.
 
 ### `GET /api/v1/cameras/{id}/state`
 
-Response `200` `CameraState` (includes the cached PTZ capability in `ptz`);
-`403`/`404` as above.
+Response `200` `CameraState` (includes the cached PTZ capability in `ptz` and,
+for admins, the cached voice capability/talker state in `voice`); `403`/`404`
+as above. `voice` is omitted for guests.
 
 ### `POST /api/v1/cameras/{id}/ptz`
 
@@ -786,6 +814,118 @@ credential-redacted capability reason), `415` non-JSON content type,
 request fails (generic message; upstream URLs/userinfo/credentials are never
 returned). Guest responses to camera list/get redact the `ptz` config block
 (see 3.1) while `state.ptz` remains visible for read-only UI.
+
+### `POST /api/v1/cameras/{id}/voice/detect`
+
+Admin + CSRF (`401` unauthenticated, `403` guest or missing/invalid CSRF;
+admin API keys are allowed). No request body is required (empty body without
+`Content-Type` is accepted; any body is ignored). Runs/refreshes system-speaker
+and camera-speaker detection for the camera and updates the cached
+`state.voice`:
+
+```json
+{"ok": true, "voice": {"active": false, "active_output": null,
+  "system_speaker": {"available": true, "protocol": "system", "detected": true,
+    "reason": null, "detected_at": "2027-01-02T12:00:00Z"},
+  "camera_speaker": {"available": false, "protocol": null, "detected": true,
+    "reason": "Lokale Kamera: kein steuerbarer Lautsprecher", "detected_at": "2027-01-02T12:00:00Z"}}}
+```
+
+Response `200 {"ok":true,"voice":VoiceState}`; `401` unauthenticated; `403`
+non-admin/CSRF; `404` unknown camera; `400` invalid camera id. System speaker
+detection uses `pactl` (`CAMERA_HUB_PACTL_BIN`, default `/usr/bin/pactl`);
+camera speaker detection probes ONVIF for network cameras (`camera_speaker`
+is detection-only in v1 and never reports `available:true`). Detection reasons
+are bounded, credential-redacted and never contain URLs or secrets.
+
+### `GET /api/v1/cameras/{id}/voice/stream` (WebSocket)
+
+Live push-to-talk audio to the host system speaker. This is a WebSocket
+upgrade endpoint (`GET`, `Connection: Upgrade`, `Upgrade: websocket`), not a
+regular HTTP resource.
+
+**Pre-upgrade requirements** (each failure is a normal HTTP JSON error before
+the upgrade):
+
+- Admin **browser session** required: unauthenticated → `401`; guest → `403`;
+  API-key auth (admin role) → `403 {"error":"voice requires browser session"}`.
+  The auth-off anonymous admin is allowed.
+- Camera must exist (and be readable): unknown id → `404` (invalid id `400`).
+- **Strict Origin check**: an `Origin` header is required and must parse as
+  `http://` or `https://`; `Origin: null`, missing or unparseable origins are
+  rejected with `403 {"error":"invalid origin for voice websocket"}`. Its
+  scheme must match the request TLS mode (`https` when the built-in TLS
+  listener is enabled or a trusted proxy forwarded `X-Forwarded-Proto: https`;
+  otherwise `http`), and its host:port must exactly match the `Host` header
+  (default ports normalized 80/443). `Sec-Fetch-Site: cross-site` is rejected
+  with `403`. (Normal GET endpoints do not require an Origin; this endpoint
+  always does.)
+- At most **4 concurrent voice WebSocket sessions** (including pending
+  upgrades) are admitted; above that the upgrade is rejected with `503
+  {"error":"voice session capacity reached"}`.
+
+**Wire protocol** (all post-upgrade errors are in-band JSON text frames
+followed by a WebSocket close frame; the browser cannot inspect an upgrade
+rejection body otherwise):
+
+1. Within **5 seconds** of the upgrade, the client sends one text frame:
+
+```json
+{"type": "start", "output": "system", "csrf_token": "<csrf_token from /me>"}
+```
+
+Strict JSON (unknown fields rejected; `output` must be `"system"` or
+`"camera"`). When auth is enabled, `csrf_token` must equal the session's CSRF
+token (constant-time comparison); missing/wrong token → error code `forbidden`
++ close `4403`. With auth disabled (anonymous admin) the token is skipped and
+may be omitted. Invalid JSON, wrong `type`, unknown fields, invalid `output`,
+a binary first frame or a missing/late start frame → error `bad_request`
+(close `4400`) or `timeout` (close `4408`) for the 5 s start timeout.
+2. The server starts system-speaker playback and sends:
+
+```json
+{"type":"ready","output":"system","max_seconds":60,"format":"pcm_s16le","sample_rate":16000,"channels":1}
+```
+
+Startup failures: `VoiceUnsupported` (including `output:"camera"`, which is
+detection-only in v1) → error `unsupported` + close `4415`; no available
+system speaker → error `unavailable` with the safe bounded reason + close
+`4503`; another active talker (one talker globally) → error `busy`
+(`Sprachausgabe ist gerade belegt.`) + close `4409`; other playback start
+failures → error `player_error` + close `1011`.
+3. After `ready`, the client sends **binary frames only** containing raw
+16 kHz mono signed 16-bit little-endian PCM (`pcm_s16le`), and ends with the
+text frame `{"type":"stop"}` (strict JSON, max 2 KiB).
+   - Max **8 KiB** per binary message (larger → error `bad_request` + close
+     `1009`); max **4 MiB** total audio per session (larger → error
+     `bad_request` + close `1009`); max **60 s** duration (→ error `timeout` +
+     close `4408`); **5 s idle timeout** with no binary frame (→ error
+     `timeout` + close `4408`).
+   - Unexpected text frames (anything other than `{"type":"stop"}`), invalid
+     JSON or oversized text (>2 KiB) → error `bad_request` + close `4400`
+     (oversized text closes `1009`).
+   - A failed PCM write to the playback process → error `player_error` +
+     close `1011`.
+   - The session is revalidated every ~2 s against `hub-auth`: if the session
+     was logged out, expired or is no longer an admin session (or auth was
+     enabled after an auth-off connection), the server sends error
+     `unauthorized` + closes `4401` and stops playback.
+4. On a normal `stop`, the server finishes playback, sends
+   `{"type":"stopped"}` and closes with code `1000`. A client WebSocket close
+   or disconnect stops playback and ends the session without an error frame.
+
+**Error frame shape**: `{"type":"error","code":"<code>","message":"<safe message>"}`.
+Messages are generic/credential-free. Error codes and close codes:
+`bad_request`/`4400` (also `1009` for oversized binary/text/total audio),
+`unauthorized`/`4401`, `forbidden`/`4403`, `timeout`/`4408`,
+`busy`/`4409`, `unsupported`/`4415`, `unavailable`/`4503`,
+`player_error`/`1011`.
+
+**Logging/persistence**: only metadata is logged on start/stop (`camera_id`,
+`output`, `username`, `duration_ms`, `bytes_in`); cookies, CSRF tokens, audio
+bytes, credentials and URLs are never logged, and audio is not persisted.
+The endpoint is exempt from the 120 s API request timeout; the 60 s voice
+limit applies instead.
 
 ### `POST /api/v1/cameras/{id}/actions/{action}`
 
@@ -1009,10 +1149,26 @@ require cameras to be online).
 
 ## 10. Security and operational notes
 
-- Serve over HTTPS in production (reverse proxy); set `Secure` on
-  `hub_session` there and list the proxy IP/CIDR in
-  `CAMERA_HUB_TRUSTED_PROXIES` so forwarded proto/for headers are honored.
+- Serve over HTTPS in production. Either use the built-in rustls TLS
+  listener (`CAMERA_HUB_TLS_CERT` + `CAMERA_HUB_TLS_KEY`; see below) or a
+  reverse proxy with the proxy IP/CIDR in `CAMERA_HUB_TRUSTED_PROXIES` so
+  forwarded proto/for headers are honored. When TLS is enabled (built-in or
+  trusted-proxy HTTPS), `hub_session` is set with `Secure`, responses include
+  `Strict-Transport-Security: max-age=31536000` (built-in TLS, no
+  `includeSubDomains`), and the voice WebSocket requires an `https://` Origin.
   Keep `setup-token` at mode `0600`; never log its value.
+- **Built-in TLS**: `CAMERA_HUB_TLS_CERT` and `CAMERA_HUB_TLS_KEY` are PEM file
+  paths. Both set → TLS-only HTTPS is served on `CAMERA_HUB_BIND`; both unset
+  → plain HTTP as before; only one set or unreadable/invalid PEM fails startup
+  fast without logging the key. ALPN advertises `http/1.1`; TLS handshakes have
+  a 10 s timeout. Browser microphone capture (`getUserMedia`) requires a
+  secure context (`https://` or `localhost`), so remote push-to-talk requires
+  TLS either built-in or via a trusted reverse proxy.
+- **Security headers**: `Permissions-Policy: camera=(),
+  microphone=(self), geolocation=()` (microphone constrained to same origin);
+  CSP keeps `script-src 'self'` and uses `connect-src 'self' ws: wss:` so
+  same-origin WebSockets work in all browsers. HSTS is added only when the
+  built-in TLS listener is active.
 - Camera secrets and notification/upload credentials are stored server-side and
   never returned by any API response (including `/settings/dump`).
 - All file-serving endpoints are rooted at `media_root`; path normalization,

@@ -222,6 +222,23 @@ the v1 Eule scope. The scanned MotionEye tree also contains tests and
 | Advanced timers/tuning in `motioneye.conf` (SMTP timeout, MJPG client timeouts, mount check interval, etc.) | Excluded | Internal bounded defaults in hub crates; only zip/timelapse timeouts are user settings |
 | Setup token file hardening (`0600`, single-use) | Implemented | New first-run mechanism (see section 11) |
 
+## 12.1 Audio / Voice output
+
+**Owner sign-off (2027-01-02 committee decision):** v1 delivers push-to-talk to
+the host system speaker plus camera-speaker detection only; camera-speaker
+playback and the remaining audio items are explicitly deferred to v2 and
+require owner sign-off to re-open.
+
+| Capability | Status | v1 mapping / rationale |
+|---|---|---|
+| Push-to-talk to host default system speaker (browser mic → WebSocket → PCM → `pactl` default sink via ffmpeg) | Implemented | `GET /api/v1/cameras/{id}/voice/stream` WebSocket: admin browser session, strict Origin/Host, CSRF in first `start` frame, `ready`/binary `pcm_s16le` 16 kHz mono/`stop`/`stopped`, 8 KiB frames, 4 MiB total, 60 s max, 5 s idle, 4 concurrent sessions; playback uses the PulseAudio/PipeWire default sink discovered via `pactl` (`CAMERA_HUB_PACTL_BIN`, default `/usr/bin/pactl`) |
+| Per-camera voice output selection config | Implemented | `CameraConfig.voice.output` (`system` default, `camera` rejected in v1 validation); admin `CameraPublic.voice`/`CameraState.voice`, guest redaction (omitted) |
+| ONVIF camera-speaker detection | Implemented | System speaker (`pactl`) and camera speaker (ONVIF audio output/backchannel probe for `netcam`/`mjpeg`) capabilities in `state.voice`; admin-only `POST /api/v1/cameras/{id}/voice/detect` refreshes detection; bounded, credential-redacted reasons |
+| Camera-speaker backchannel playback / ONVIF RTSP backchannel | Deferred (v2) | Detection-only in v1 (`output:"camera"` rejected with `unsupported`/`4415`); ONVIF RTSP backchannel playback needs a media-backchannel pipeline and is deferred to v2 (owner sign-off required) |
+| Proprietary two-way audio protocols | Deferred (v2) | Not part of v1; no vendor-specific audio SDKs (owner sign-off required) |
+| Return/continuous audio (camera microphone monitoring) | Deferred (v2) | v1 is push-to-talk output only; continuous/return audio not implemented (owner sign-off required) |
+| Voice/audio recording and text-to-speech (TTS) | Deferred (v2) | Audio is never persisted in v1; recording and TTS are deferred to v2 (owner sign-off required) |
+
 ## 13. Capabilities new in camera-hub (not MotionEye parity items)
 
 - Versioned `/api/v1` JSON contract with typed `hub-core` models, validation and
@@ -236,6 +253,9 @@ the v1 Eule scope. The scanned MotionEye tree also contains tests and
   limits (`min_interval_seconds` default 5, `max_per_minute` default 30).
 - System stats endpoint with the same fields as the existing workstation
   system-stats widget.
+- Live voice output (browser push-to-talk to host system speaker over
+  WebSocket PCM) with per-camera voice settings, system/camera speaker
+  detection and built-in rustls TLS (see 12.1).
 
 ## 14. Deferred / Excluded register (explicit, with rationale and sign-off)
 
