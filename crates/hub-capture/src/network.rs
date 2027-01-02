@@ -34,11 +34,9 @@ async fn fetch_response(
     client: &reqwest::Client,
     url: &str,
     redactor: &Redactor,
-    timeout: Duration,
 ) -> Result<reqwest::Response, CaptureError> {
     let response = client
         .get(url)
-        .timeout(timeout)
         .send()
         .await
         .map_err(|error| upstream_error(redactor, error.to_string()))?;
@@ -59,7 +57,7 @@ pub(crate) async fn fetch_jpeg_url(
     timeout: Duration,
 ) -> Result<Vec<u8>, CaptureError> {
     let work = async {
-        let response = fetch_response(client, url, redactor, timeout).await?;
+        let response = fetch_response(client, url, redactor).await?;
         let mut stream: BoxStream<'static, reqwest::Result<Bytes>> =
             Box::pin(response.bytes_stream());
         let mut extractor = JpegFrameExtractor::new(MAX_FRAME_BYTES);
@@ -136,7 +134,7 @@ pub(crate) async fn open_mjpeg_url_stream(
     redactor: Redactor,
     timeout: Duration,
 ) -> Result<MjpegStream, CaptureError> {
-    let response = tokio::time::timeout(timeout, fetch_response(client, url, &redactor, timeout))
+    let response = tokio::time::timeout(timeout, fetch_response(client, url, &redactor))
         .await
         .map_err(|_| CaptureError::Timeout("http stream connect".to_owned()))??;
     let mut stream: BoxStream<'static, reqwest::Result<Bytes>> = Box::pin(response.bytes_stream());

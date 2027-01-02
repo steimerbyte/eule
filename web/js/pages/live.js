@@ -11,6 +11,7 @@ import { openCleanStage } from '../islands/clean-stage.js';
 import { createVoiceControl } from '../islands/voice-ptt.js';
 
 const TYPE_LABELS = { local: 'Lokal', netcam: 'Netzwerk', mjpeg: 'MJPEG' };
+const STREAM_WATCHDOG_INTERVAL_MS = 1000;
 
 // Shared wording/icons for all direct live view options (tile dock, single dock, grid toolbar).
 const LIVE_VIEW_OPTIONS = {
@@ -151,6 +152,8 @@ function createLiveTile(cam, { isAdmin, single = false } = {}) {
   let retryTimer = null;
   let snapshotTimer = null;
   let snapshotRetry = null;
+  let streamWatchdogTimer = null;
+  let streamFrameLoaded = false;
   let blockedReason = null;
 
   const setBadges = () => {
@@ -178,10 +181,31 @@ function createLiveTile(cam, { isAdmin, single = false } = {}) {
     node.classList.remove('is-offline');
   };
 
+  function stopStreamWatchdog() {
+    if (streamWatchdogTimer !== null) {
+      clearInterval(streamWatchdogTimer);
+      streamWatchdogTimer = null;
+    }
+  }
+
+  function startStreamWatchdog() {
+    stopStreamWatchdog();
+    streamWatchdogTimer = setInterval(() => {
+      if (destroyed || mode !== 'stream' || !streamFrameLoaded || document.hidden) return;
+      // Chromium drops an MJPEG <img> to naturalWidth 0 on mid-stream disconnect without firing error.
+      if (img.naturalWidth === 0 || img.naturalHeight === 0) {
+        streamFrameLoaded = false;
+        stopStreamWatchdog();
+        onStreamError();
+      }
+    }, STREAM_WATCHDOG_INTERVAL_MS);
+  }
+
   const clearTimers = () => {
     clearTimeout(retryTimer);
     clearInterval(snapshotTimer);
     snapshotRetry?.cancel();
+    stopStreamWatchdog();
     retryTimer = null;
     snapshotTimer = null;
     snapshotRetry = null;
@@ -190,6 +214,7 @@ function createLiveTile(cam, { isAdmin, single = false } = {}) {
   const stopVisuals = () => {
     clearTimers();
     mode = 'stopped';
+    streamFrameLoaded = false;
     img.onload = null;
     img.onerror = null;
     img.removeAttribute('src');
@@ -228,6 +253,8 @@ function createLiveTile(cam, { isAdmin, single = false } = {}) {
 
   function onStreamError() {
     if (destroyed || mode !== 'stream') return;
+    streamFrameLoaded = false;
+    stopStreamWatchdog();
     retryAttempt += 1;
     mode = 'fallback';
     setBadges();
@@ -240,6 +267,7 @@ function createLiveTile(cam, { isAdmin, single = false } = {}) {
 
   function onStreamLoad() {
     if (destroyed || mode !== 'stream') return;
+    streamFrameLoaded = true;
     retryAttempt = 0;
     hidePlaceholder();
     setBadges();
@@ -249,6 +277,7 @@ function createLiveTile(cam, { isAdmin, single = false } = {}) {
     if (destroyed) return;
     clearTimers();
     mode = 'stream';
+    streamFrameLoaded = false;
     blockedReason = null;
     img.onload = onStreamLoad;
     img.onerror = onStreamError;
@@ -256,6 +285,7 @@ function createLiveTile(cam, { isAdmin, single = false } = {}) {
     setBadges();
     const base = streamUrlFor(data);
     img.src = `${base}${base.includes('?') ? '&' : '?'}t=${Date.now()}`;
+    startStreamWatchdog();
   }
 
   function applyBlockedState() {

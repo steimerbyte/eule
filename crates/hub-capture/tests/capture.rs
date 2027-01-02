@@ -79,18 +79,21 @@ async fn spawn_fake_server(
     Ok((port, task))
 }
 
+fn multipart_part(frame: &[u8]) -> Vec<u8> {
+    let mut part = format!(
+        "--boundary\r\nContent-Type: image/jpeg\r\nContent-Length: {}\r\n\r\n",
+        frame.len()
+    )
+    .into_bytes();
+    part.extend_from_slice(frame);
+    part.extend_from_slice(b"\r\n");
+    part
+}
+
 fn multipart_stream(frames: &[&[u8]]) -> Vec<u8> {
     let mut body = Vec::new();
     for frame in frames {
-        body.extend_from_slice(
-            format!(
-                "--boundary\r\nContent-Type: image/jpeg\r\nContent-Length: {}\r\n\r\n",
-                frame.len()
-            )
-            .as_bytes(),
-        );
-        body.extend_from_slice(frame);
-        body.extend_from_slice(b"\r\n");
+        body.extend_from_slice(&multipart_part(frame));
     }
     body.extend_from_slice(b"--boundary--\r\n");
     body
@@ -214,6 +217,51 @@ async fn stream_proxy_reframes_upstream_multipart_frames() {
             .windows(14)
             .any(|window| window == b"Content-Length")
     );
+    manager.stop_all().await;
+    server.abort();
+}
+
+#[tokio::test]
+async fn http_mjpeg_stream_outlives_connect_timeout_after_first_frame() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let server = tokio::spawn(async move {
+        let (mut socket, _) = listener.accept().await.unwrap();
+        let mut request = [0_u8; 2048];
+        let _ = socket.read(&mut request).await;
+        socket
+            .write_all(
+                b"HTTP/1.1 200 OK\r\nContent-Type: multipart/x-mixed-replace; boundary=boundary\r\nConnection: close\r\n\r\n",
+            )
+            .await
+            .unwrap();
+        socket.write_all(&multipart_part(FRAME_A)).await.unwrap();
+        socket.flush().await.unwrap();
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        socket.write_all(&multipart_part(FRAME_B)).await.unwrap();
+        let _ = socket.shutdown().await;
+    });
+    let mut config = test_config();
+    config.stream_connect_timeout = Duration::from_millis(120);
+    let manager = CaptureManager::new(config).unwrap();
+    let camera = mjpeg_camera(5, format!("http://127.0.0.1:{port}/stream"));
+    manager
+        .sync_cameras(std::slice::from_ref(&camera))
+        .await
+        .unwrap();
+    let mut stream = manager.open_stream(5).await.unwrap();
+    for expected in [FRAME_A, FRAME_B] {
+        let part = tokio::time::timeout(Duration::from_secs(2), stream.stream.next())
+            .await
+            .expect("stream stalled")
+            .expect("stream ended before next frame")
+            .expect("stream failed after first frame");
+        assert!(
+            part.windows(expected.len())
+                .any(|window| window == expected),
+            "missing expected frame bytes"
+        );
+    }
     manager.stop_all().await;
     server.abort();
 }

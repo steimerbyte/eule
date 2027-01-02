@@ -20,6 +20,7 @@ const DOUBLE_TAP_MS = 340;
 const DOUBLE_TAP_DIST_PX = 44;
 const VIRTUAL_PAN_SPEED = 480;
 const MAX_INERTIA_SPEED = 4;
+const STREAM_WATCHDOG_INTERVAL_MS = 1000;
 
 let activeClose = null;
 
@@ -67,6 +68,8 @@ export function openCleanStage({
   let hudTimer = null;
   let snapshotTimer = null;
   let snapshotRetry = null;
+  let streamWatchdogTimer = null;
+  let streamFrameLoaded = false;
   let sourceMode = 'stream';
   let lastHudShow = 0;
   let lastPointerType = 'mouse';
@@ -132,7 +135,24 @@ export function openCleanStage({
     return url.origin === window.location.origin ? `${url.pathname}${url.search}${url.hash}` : url.href;
   }
 
+  function stopStreamWatchdog() {
+    if (streamWatchdogTimer !== null) {
+      clearInterval(streamWatchdogTimer);
+      streamWatchdogTimer = null;
+    }
+  }
+
+  function startStreamWatchdog() {
+    stopStreamWatchdog();
+    streamWatchdogTimer = setInterval(() => {
+      if (destroyed || sourceMode !== 'stream' || !streamFrameLoaded || document.hidden) return;
+      // Chromium drops an MJPEG <img> to naturalWidth 0 on mid-stream disconnect without firing error.
+      if (img.naturalWidth === 0 || img.naturalHeight === 0) enterSnapshotMode();
+    }, STREAM_WATCHDOG_INTERVAL_MS);
+  }
+
   function showUnavailable() {
+    stopStreamWatchdog();
     clearInterval(snapshotTimer);
     snapshotTimer = null;
     snapshotRetry?.cancel();
@@ -168,6 +188,8 @@ export function openCleanStage({
   }
 
   function enterSnapshotMode() {
+    stopStreamWatchdog();
+    streamFrameLoaded = false;
     if (!snapshotUrl || sourceMode === 'snapshot') {
       showUnavailable();
       return;
@@ -185,6 +207,7 @@ export function openCleanStage({
 
   img.addEventListener('load', () => {
     if (destroyed) return;
+    if (sourceMode === 'stream') streamFrameLoaded = true;
     img.classList.remove('is-hidden');
     placeholder.hidden = true;
     if (scale > 1.001) {
@@ -200,9 +223,11 @@ export function openCleanStage({
 
   if (streamUrl) {
     sourceMode = 'stream';
+    streamFrameLoaded = false;
     overlay.dataset.cleanSource = 'stream';
     const sep = streamUrl.includes('?') ? '&' : '?';
     img.src = `${streamUrl}${sep}t=${Date.now()}`;
+    startStreamWatchdog();
   } else {
     enterSnapshotMode();
   }
@@ -965,6 +990,7 @@ export function openCleanStage({
     snapshotTimer = null;
     snapshotRetry?.cancel();
     snapshotRetry = null;
+    stopStreamWatchdog();
     joystick?.destroy();
     joystick = null;
     voiceControl?.destroy();
