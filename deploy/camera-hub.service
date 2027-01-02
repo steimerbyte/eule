@@ -2,6 +2,18 @@
 # Install with deploy/deploy.sh stage (replaces __HUB_HOME__ with the remote
 # user's $HOME and adds a temporary 8081 bind drop-in) and promote with
 # deploy/deploy.sh cutover (removes the drop-in, binds 8080).
+#
+# TLS: CAMERA_HUB_TLS_CERT and CAMERA_HUB_TLS_KEY enable built-in TLS-only
+# HTTPS on CAMERA_HUB_BIND (same port; production 8080, stage 8081). Both
+# files are generated under ~/.local/share/camera-hub/tls/ by deploy.sh before
+# the unit is started; the server fails fast if either is missing/unreadable
+# and never falls back to plaintext HTTP when TLS is configured. While TLS is
+# active the server forces Secure cookies and HSTS.
+#
+# Audio output: the hub runs ffmpeg with `-f pulse` and discovers the default
+# sink via pactl. XDG_RUNTIME_DIR is inherited from the systemd user manager
+# environment (don't override it), giving access to the user's own
+# PipeWire/PulseAudio session; no extra supplementary groups are required.
 
 [Unit]
 Description=Eule self-hosted camera hub
@@ -17,6 +29,8 @@ Environment="CAMERA_HUB_BIND=0.0.0.0:8080"
 Environment="CAMERA_HUB_DATA_DIR=__HUB_HOME__/.local/share/camera-hub/data"
 Environment="CAMERA_HUB_WEB_DIR=__HUB_HOME__/.local/share/camera-hub/current/web"
 Environment="CAMERA_HUB_SETUP_TOKEN_PATH=__HUB_HOME__/.local/share/camera-hub/setup-token"
+Environment="CAMERA_HUB_TLS_CERT=__HUB_HOME__/.local/share/camera-hub/tls/server.crt"
+Environment="CAMERA_HUB_TLS_KEY=__HUB_HOME__/.local/share/camera-hub/tls/server.key"
 Environment="CAMERA_HUB_USTREAMER_BIN=__HUB_HOME__/.local/bin/ustreamer"
 Environment="CAMERA_HUB_FFMPEG_BIN=/usr/bin/ffmpeg"
 Environment="RUST_LOG=info"
@@ -44,14 +58,17 @@ UMask=0077
 ProtectProc=invisible
 ProcSubset=pid
 ProtectSystem=strict
-# Writable state: releases/current/data/setup-token all live under this base.
+# Writable state: releases/current/data/setup-token and tls/ all live under
+# this base (TLS cert/key are read-only 0600 owner files for the service user).
 # The optional config dir is ignored if it does not exist (leading '-').
 ReadWritePaths=__HUB_HOME__/.local/share/camera-hub
 ReadWritePaths=-__HUB_HOME__/.config/camera-hub
 
 TasksMax=64
 LimitNOFILE=1024
-MemoryHigh=512M
+# MemoryHigh (soft reclaim threshold) raised to 640M for voice/ffmpeg bursts
+# while MemoryMax stays the hard 1G cap; CPUQuota=200%, Nice=5.
+MemoryHigh=640M
 MemoryMax=1G
 CPUQuota=200%
 Nice=5

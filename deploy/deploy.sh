@@ -1,11 +1,14 @@
 #!/usr/bin/env bash
 # camera-hub release deployment helper for the deployment host.
 #
-#   stage    build + upload release, point `current` at it, start hub on :8081
+#   stage    build + upload release, point `current` at it, ensure a local CA
+#            and TLS server certificate, start hub over HTTPS on :8081
 #            (legacy ustreamer-* units and their :8080 UI stay untouched)
-#   cutover  backup legacy state, stop/disable legacy units, run hub on :8080
-#   rollback stop/disable hub, restore legacy ustreamer stack on :8080
-#   status   show units, ports, release symlink and recent journal lines
+#   cutover  backup legacy state, stop/disable legacy units, run hub over HTTPS
+#            on :8080
+#   rollback stop/disable hub, restore legacy ustreamer stack (plain HTTP) on
+#            :8080; hub TLS certs and data are preserved
+#   status   show units, ports, release symlink, TLS files and journal lines
 #
 # Nothing is changed without an explicit subcommand; cutover additionally
 # requires --confirm. --dry-run prints the planned steps/scripts without
@@ -19,9 +22,11 @@ PUBLIC_HOST=${CAMERA_HUB_PUBLIC_HOST:-}
 BUILD_LOCK=${CAMERA_HUB_BUILD_LOCK:-/tmp/omp-global-build.lock}
 CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-${HOME:-.}/.cache/camera-hub-target}
 SSH_OPTS=(-o BatchMode=yes -o ConnectTimeout=5)
+TLS_EXTRA_IPS=${CAMERA_HUB_TLS_IP:-}
 
 DRY_RUN=0
 CONFIRM=0
+REGEN_TLS=0
 COMMAND=""
 WORKDIR=""
 
@@ -31,27 +36,38 @@ Usage: deploy/deploy.sh <command> [options]
 
 Commands:
   stage     Build release (global lock, jobs=2), upload and verify checksum,
-            atomically switch ~/.local/share/camera-hub/current, install and
-            enable camera-hub.service, start it on 0.0.0.0:8081 without
-            touching legacy ustreamer-* units, healthcheck /api/v1/health.
-  cutover   Requires --confirm. Back up legacy state/webroot/units, stop and
-            disable legacy ustreamer-* units, remove stage drop-in, restart
-            camera-hub on 0.0.0.0:8080, verify /api/v1/health and /.
+            atomically switch ~/.local/share/camera-hub/current, ensure a local
+            CA + server certificate under ~/.local/share/camera-hub/tls/,
+            install and enable camera-hub.service, start it over HTTPS on
+            0.0.0.0:8081 without touching legacy ustreamer-* units, healthcheck
+            /api/v1/health over HTTPS.
+  cutover   Requires --confirm. Ensure TLS certs, back up legacy state/webroot/
+            units, stop and disable legacy ustreamer-* units, remove stage
+            drop-in, restart camera-hub over HTTPS on 0.0.0.0:8080, verify
+            /api/v1/health and /.
   rollback  Stop and disable camera-hub.service, verify no hub/ustreamer child
             processes remain and port 8080 is free, re-enable/start legacy
-            ustreamer-* units and verify http://127.0.0.1:8080/ returns 200.
-            Hub data and releases are preserved.
-  status    Show unit states, ports 8080/8081, current release and journal.
+            ustreamer-* units (plain HTTP) and verify http://127.0.0.1:8080/
+            returns 200. Hub data, releases and TLS certs are preserved.
+  status    Show unit states, ports 8080/8081, current release, TLS files,
+            health checks and journal.
 
 Options:
-  --dry-run, -n   Print planned steps and remote scripts; change nothing.
-  --confirm, -y   Required for cutover (confirms stopping legacy services).
-  -h, --help      Show this help.
+  --dry-run, -n          Print planned steps and remote scripts; change nothing.
+  --confirm, -y          Required for cutover (confirms stopping legacy services).
+  --regen-tls            Re-issue the server certificate (keeps existing CA).
+  --host-ip <ip[,ip]>    Extra IP SAN(s) for the generated server certificate;
+                         combined with auto-detected remote host IPs and
+                         CAMERA_HUB_TLS_IP.
+  -h, --help             Show this help.
 
 Environment:
   CAMERA_HUB_DEPLOY_HOST   Required remote target, e.g. user@host.
   CAMERA_HUB_PUBLIC_HOST   Host/IP shown in printed URLs (defaults to the
                            host part of CAMERA_HUB_DEPLOY_HOST).
+  CAMERA_HUB_TLS_IP        Extra comma/space-separated IP SAN(s) for the
+                           generated server certificate (optional; the remote
+                           host's `hostname -I` IPs are always included).
   CAMERA_HUB_BUILD_LOCK    Local build lock file (default /tmp/omp-global-build.lock).
   CARGO_TARGET_DIR         Local Cargo target dir (default $HOME/.cache/camera-hub-target).
 USAGE
@@ -83,6 +99,180 @@ resolve_remote_home() {
     exit 1
   fi
   printf '%s' "${remote_home%/}"
+}
+
+# Shared remote helper: health probes. HTTPS is expected once TLS is enabled
+# (self-signed local CA, so -k); plain HTTP is only a fallback for an older
+# binary/unit that ignores the TLS env vars during a rolling upgrade.
+remote_health_helpers() {
+  cat <<'REMOTE'
+health_code() {
+  local port=$1 scheme=$2 code
+  if [[ "$scheme" == https ]]; then
+    code=$(curl -k -sS -o /dev/null -w '%{http_code}' --max-time 3 "https://127.0.0.1:$port/api/v1/health" 2>/dev/null || true)
+  else
+    code=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 3 "http://127.0.0.1:$port/api/v1/health" 2>/dev/null || true)
+  fi
+  printf '%s' "$code"
+}
+probe_hub_health() {
+  local port=$1 code
+  code=$(health_code "$port" https)
+  if [[ "$code" == 2?? ]]; then return 0; fi
+  code=$(health_code "$port" http)
+  if [[ "$code" == 2?? ]]; then return 0; fi
+  return 1
+}
+fetch_root_code() {
+  local port=$1 code
+  code=$(curl -k -sS -o /dev/null -w '%{http_code}' --max-time 5 "https://127.0.0.1:$port/" 2>/dev/null || true)
+  if [[ -n "$code" && "$code" != "000" ]]; then
+    printf '%s' "$code"
+    return 0
+  fi
+  curl -sS -o /dev/null -w '%{http_code}' --max-time 5 "http://127.0.0.1:$port/" 2>/dev/null || true
+}
+REMOTE
+}
+
+# Shared remote helper: idempotent local CA + leaf certificate management under
+# ~/.local/share/camera-hub/tls/ (dir 0700, all PEM files 0600 owner-only).
+# Existing valid cert/key are never overwritten unless --regen-tls (leaf only).
+remote_tls_helpers() {
+  cat <<'REMOTE'
+is_ip_token() {
+  local token=$1
+  if [[ "$token" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]]; then return 0; fi
+  if [[ "$token" =~ ^[0-9a-fA-F]*:[0-9a-fA-F:]*$ ]]; then return 0; fi
+  return 1
+}
+tls_fail() {
+  local tmp=$1 message=$2
+  rm -rf -- "$tmp"
+  echo "ERROR: $message" >&2
+  exit 1
+}
+run_openssl() {
+  local tmp=$1 action=$2
+  shift 2
+  if ! openssl "$@" 2>"$tmp/openssl.err"; then
+    cat "$tmp/openssl.err" >&2 || true
+    tls_fail "$tmp" "failed to $action"
+  fi
+}
+detect_host_ips() {
+  hostname -I 2>/dev/null || true
+  if command -v ip >/dev/null 2>&1; then
+    ip -o addr show scope global 2>/dev/null | awk '{print $4}' | cut -d/ -f1 || true
+  fi
+}
+ensure_tls_certs() {
+  local base=$1 regen=$2 extra_ips=$3
+  local tls_dir=$base/tls
+  local ca_crt=$tls_dir/ca.crt ca_key=$tls_dir/ca.key
+  local srv_crt=$tls_dir/server.crt srv_key=$tls_dir/server.key
+  install -d -m 0700 "$tls_dir"
+  chmod 0700 "$tls_dir"
+  if ! command -v openssl >/dev/null 2>&1; then
+    echo "ERROR: openssl not found on deployment host; cannot create TLS certificates" >&2
+    exit 1
+  fi
+  local ca_ok=0 leaf_ok=0
+  if [[ -s "$ca_crt" && -s "$ca_key" ]] \
+     && openssl x509 -checkend 86400 -noout -in "$ca_crt" >/dev/null 2>&1 \
+     && openssl pkey -in "$ca_key" -noout >/dev/null 2>&1; then
+    ca_ok=1
+  fi
+  if [[ "$ca_ok" -eq 1 && -s "$srv_crt" && -s "$srv_key" ]] \
+     && openssl verify -CAfile "$ca_crt" "$srv_crt" >/dev/null 2>&1 \
+     && openssl x509 -checkend 86400 -noout -in "$srv_crt" >/dev/null 2>&1 \
+     && openssl pkey -in "$srv_key" -noout >/dev/null 2>&1; then
+    leaf_ok=1
+  fi
+  if [[ "$ca_ok" -eq 1 && "$leaf_ok" -eq 1 && "$regen" != "1" ]]; then
+    chmod 0600 "$ca_crt" "$ca_key" "$srv_crt" "$srv_key"
+    echo "TLS: keeping existing CA and server certificate in $tls_dir"
+    echo "TLS: CA certificate: $ca_crt (copy to client devices and trust it)"
+    return 0
+  fi
+  local tmp
+  tmp=$(mktemp -d "$tls_dir/.tmp-XXXXXX")
+  if [[ "$ca_ok" -ne 1 ]]; then
+    # Missing or partial CA: create a fresh CA and re-sign the leaf below.
+    run_openssl "$tmp" "generate local CA" req -x509 -newkey rsa:2048 -nodes -sha256 -days 3650 \
+      -keyout "$tmp/ca.key" -out "$tmp/ca.crt" \
+      -subj "/CN=Eule Local CA/O=Eule Local CA" \
+      -addext "basicConstraints=critical,CA:TRUE" \
+      -addext "keyUsage=critical,keyCertSign,cRLSign"
+    install -m 0600 "$tmp/ca.key" "$ca_key"
+    install -m 0600 "$tmp/ca.crt" "$ca_crt"
+    # Old leaf is signed by the previous CA; drop it before re-signing so a
+    # failed signing leaves a missing leaf (reissued next run), not a mismatch.
+    rm -f "$srv_crt" "$srv_key"
+    echo "TLS: generated local CA $ca_crt (valid 10 years)"
+  fi
+  local san_entries="DNS:localhost"
+  add_san() {
+    case ",$san_entries," in
+      *",$1,"*) ;;
+      *) san_entries="$san_entries,$1" ;;
+    esac
+  }
+  add_san "IP:127.0.0.1"
+  local host_name fqdn detected_ip
+  host_name=$(hostname 2>/dev/null || true)
+  if [[ -n "$host_name" ]]; then add_san "DNS:$host_name"; fi
+  fqdn=$(hostname -f 2>/dev/null || true)
+  if [[ -n "$fqdn" ]]; then add_san "DNS:$fqdn"; fi
+  for detected_ip in $(detect_host_ips); do
+    if is_ip_token "$detected_ip"; then add_san "IP:$detected_ip"; fi
+  done
+  local -a extra_list=()
+  if [[ -n "$extra_ips" ]]; then
+    read -r -a extra_list <<< "${extra_ips//,/ }"
+    if [[ ${#extra_list[@]} -gt 0 ]]; then
+      for detected_ip in "${extra_list[@]}"; do
+        if [[ -z "$detected_ip" ]]; then continue; fi
+        if ! is_ip_token "$detected_ip"; then
+          tls_fail "$tmp" "CAMERA_HUB_TLS_IP/--host-ip entry is not an IP address: $detected_ip"
+        fi
+        add_san "IP:$detected_ip"
+      done
+    fi
+  fi
+  run_openssl "$tmp" "generate server key/CSR" req -new -newkey rsa:2048 -nodes -sha256 \
+    -keyout "$tmp/server.key" -out "$tmp/server.csr" \
+    -subj "/CN=Eule/O=Eule"
+  cat > "$tmp/server.ext" <<EXT
+basicConstraints=critical,CA:FALSE
+keyUsage=critical,digitalSignature,keyEncipherment
+extendedKeyUsage=serverAuth
+subjectAltName=$san_entries
+EXT
+  run_openssl "$tmp" "sign server certificate" x509 -req -in "$tmp/server.csr" \
+    -CA "$ca_crt" -CAkey "$ca_key" -sha256 -days 825 \
+    -set_serial "0x$(openssl rand -hex 16)" \
+    -extfile "$tmp/server.ext" -out "$tmp/server.crt"
+  install -m 0600 "$tmp/server.key" "$srv_key"
+  install -m 0600 "$tmp/server.crt" "$srv_crt"
+  rm -rf -- "$tmp"
+  chmod 0600 "$ca_crt" "$ca_key" "$srv_crt" "$srv_key"
+  echo "TLS: generated server certificate for $san_entries (valid 825 days)"
+  echo "TLS: CA certificate: $ca_crt (copy to client devices and trust it)"
+}
+REMOTE
+}
+
+script_tls_ensure() {
+  printf '%s\n' "$(remote_tls_helpers)"
+  printf 'REGEN_TLS=%s\n' "$REGEN_TLS"
+  printf 'TLS_EXTRA_IPS=%q\n' "$TLS_EXTRA_IPS"
+  cat <<'REMOTE'
+set -euo pipefail
+umask 077
+BASE=$HOME/.local/share/camera-hub
+ensure_tls_certs "$BASE" "$REGEN_TLS" "$TLS_EXTRA_IPS"
+REMOTE
 }
 
 script_stage_prepare() {
@@ -129,6 +319,13 @@ for f in "$ARCHIVE" "$UNIT_SRC"; do
     exit 1
   fi
 done
+TLS_DIR="$BASE/tls"
+for f in ca.crt ca.key server.crt server.key; do
+  if [[ ! -s "$TLS_DIR/$f" ]]; then
+    echo "ERROR: missing TLS file $TLS_DIR/$f; TLS certificate setup did not run" >&2
+    exit 1
+  fi
+done
 
 # Stop any prior staged hub before swapping the release directory.
 systemctl --user stop camera-hub.service 2>/dev/null || true
@@ -171,7 +368,7 @@ fi
 systemctl --user start camera-hub.service
 healthy=0
 for _ in $(seq 1 20); do
-  if curl -fsS --max-time 3 http://127.0.0.1:8081/api/v1/health >/dev/null 2>&1; then
+  if probe_hub_health 8081; then
     healthy=1
     break
   fi
@@ -181,7 +378,7 @@ for _ in $(seq 1 20); do
   sleep 1
 done
 if [[ "$healthy" -ne 1 ]]; then
-  echo "ERROR: staged camera-hub healthcheck failed on 127.0.0.1:8081" >&2
+  echo "ERROR: staged camera-hub healthcheck failed on https://127.0.0.1:8081/api/v1/health (HTTP fallback also failed)" >&2
   systemctl --user status --no-pager --lines=0 camera-hub.service >&2 || true
   journalctl --user -u camera-hub.service -n 40 --no-pager >&2 || true
   exit 1
@@ -196,9 +393,10 @@ for u in ustreamer-camera.service ustreamer-motion.service ustreamer-system-stat
   fi
 done
 rm -f "$ARCHIVE" "$UNIT_SRC"
-echo "staged release $SHA on port 8081"
+echo "staged release $SHA over HTTPS on port 8081 (CA: $TLS_DIR/ca.crt)"
 REMOTE
 )
+  script="$(remote_health_helpers)"$'\n'"$script"
   printf '%s\n' "${script//@SHA@/$sha}"
 }
 
@@ -225,6 +423,17 @@ if ! grep -q 'CAMERA_HUB_BIND=0.0.0.0:8080' "$UNIT_DIR/camera-hub.service"; then
   echo "ERROR: $UNIT_DIR/camera-hub.service does not set CAMERA_HUB_BIND=0.0.0.0:8080; run stage first" >&2
   exit 1
 fi
+if ! grep -q 'CAMERA_HUB_TLS_CERT=' "$UNIT_DIR/camera-hub.service" \
+   || ! grep -q 'CAMERA_HUB_TLS_KEY=' "$UNIT_DIR/camera-hub.service"; then
+  echo "ERROR: $UNIT_DIR/camera-hub.service does not set CAMERA_HUB_TLS_CERT/CAMERA_HUB_TLS_KEY; run stage first" >&2
+  exit 1
+fi
+for f in server.crt server.key; do
+  if [[ ! -s "$BASE/tls/$f" ]]; then
+    echo "ERROR: missing TLS file $BASE/tls/$f; run deploy/deploy.sh stage first" >&2
+    exit 1
+  fi
+done
 
 old_camera_active=0
 if systemctl --user is-active --quiet ustreamer-camera.service; then
@@ -236,8 +445,7 @@ if systemctl --user is-active --quiet camera-hub.service; then
 fi
 
 if [[ "$old_camera_active" -eq 0 ]]; then
-  if [[ "$hub_active" -eq 1 ]] \
-     && curl -fsS --max-time 3 http://127.0.0.1:8080/api/v1/health >/dev/null 2>&1; then
+  if [[ "$hub_active" -eq 1 ]] && probe_hub_health 8080; then
     echo "camera-hub is already live and healthy on port 8080; nothing to cut over."
     exit 0
   fi
@@ -246,9 +454,8 @@ if [[ "$old_camera_active" -eq 0 ]]; then
 fi
 
 # Require a healthy staged hub before touching the legacy stack.
-if [[ "$hub_active" -eq 0 ]] \
-   || ! curl -fsS --max-time 3 http://127.0.0.1:8081/api/v1/health >/dev/null 2>&1; then
-  echo "ERROR: staged camera-hub is not healthy on 127.0.0.1:8081; run stage first" >&2
+if [[ "$hub_active" -eq 0 ]] || ! probe_hub_health 8081; then
+  echo "ERROR: staged camera-hub is not healthy on https://127.0.0.1:8081/api/v1/health (HTTP fallback also failed); run stage first" >&2
   exit 1
 fi
 
@@ -370,7 +577,7 @@ systemctl --user start camera-hub.service
 
 healthy=0
 for _ in $(seq 1 30); do
-  if curl -fsS --max-time 3 http://127.0.0.1:8080/api/v1/health >/dev/null 2>&1; then
+  if probe_hub_health 8080; then
     healthy=1
     break
   fi
@@ -380,14 +587,14 @@ for _ in $(seq 1 30); do
   sleep 1
 done
 if [[ "$healthy" -ne 1 ]]; then
-  echo "ERROR: camera-hub healthcheck failed on 127.0.0.1:8080 after cutover" >&2
+  echo "ERROR: camera-hub healthcheck failed on https://127.0.0.1:8080/api/v1/health after cutover (HTTP fallback also failed)" >&2
   systemctl --user status --no-pager --lines=0 camera-hub.service >&2 || true
   journalctl --user -u camera-hub.service -n 60 --no-pager >&2 || true
   echo "Rollback with: deploy/deploy.sh rollback" >&2
   exit 1
 fi
 
-root_code=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 5 http://127.0.0.1:8080/ || true)
+root_code=$(fetch_root_code 8080)
 case "$root_code" in
   2??|3??) ;;
   *)
@@ -397,11 +604,13 @@ case "$root_code" in
     ;;
 esac
 
-echo "cutover complete: camera-hub on :8080, release $(readlink -f "$BASE/current")"
-echo "Initial setup: cat $BASE/setup-token  (do not paste into logs) and open http://@PUBLIC_HOST@:8080/setup"
+echo "cutover complete: camera-hub over HTTPS on :8080, release $(readlink -f "$BASE/current")"
+echo "Initial setup: cat $BASE/setup-token  (do not paste into logs) and open https://@PUBLIC_HOST@:8080/setup"
+echo "TLS: CA certificate $BASE/tls/ca.crt (copy to clients and trust it; old http:// URLs now fail)."
 echo "Verify live view/snapshot/stream in the UI after setup completes."
 REMOTE
 )
+  script="$(remote_health_helpers)"$'\n'"$script"
   printf '%s\n' "${script//@PUBLIC_HOST@/$PUBLIC_HOST}"
 }
 
@@ -531,7 +740,8 @@ REMOTE
 }
 
 script_status() {
-  cat <<'REMOTE'
+  local script
+  script=$(cat <<'REMOTE'
 set -uo pipefail
 BASE=$HOME/.local/share/camera-hub
 BACKUP_ROOT=$HOME/.local/share/camera-hub-backups
@@ -548,6 +758,21 @@ if [[ -f "$UNIT_DIR/camera-hub.service.d/10-stage-8081.conf" ]]; then
   echo "stage bind override (:8081): present"
 else
   echo "stage bind override (:8081): absent"
+fi
+
+echo "== tls =="
+TLS_DIR=$BASE/tls
+if [[ -d "$TLS_DIR" ]]; then
+  ls -ld "$TLS_DIR" 2>/dev/null || true
+  for f in ca.crt ca.key server.crt server.key; do
+    if [[ -e "$TLS_DIR/$f" ]]; then
+      ls -l "$TLS_DIR/$f" 2>/dev/null || true
+    else
+      echo "missing $TLS_DIR/$f"
+    fi
+  done
+else
+  echo "(no tls directory)"
 fi
 
 echo "== user units =="
@@ -567,9 +792,11 @@ fi
 
 echo "== health checks =="
 for port in 8080 8081; do
-  code=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 3 "http://127.0.0.1:$port/api/v1/health" 2>/dev/null || true)
-  if [[ -z "$code" || "$code" == "000" ]]; then display="unreachable"; else display="$code"; fi
-  printf 'http://127.0.0.1:%s/api/v1/health -> %s\n' "$port" "$display"
+  for scheme in https http; do
+    code=$(health_code "$port" "$scheme")
+    if [[ -z "$code" || "$code" == "000" ]]; then display="unreachable"; else display="$code"; fi
+    printf '%s://127.0.0.1:%s/api/v1/health -> %s\n' "$scheme" "$port" "$display"
+  done
 done
 
 echo "== state =="
@@ -584,14 +811,18 @@ journalctl --user -u camera-hub.service -n 20 --no-pager -o short-iso 2>/dev/nul
 echo "== recent legacy camera journal =="
 journalctl --user -u ustreamer-camera.service -n 10 --no-pager -o short-iso 2>/dev/null || true
 REMOTE
+)
+  script="$(remote_health_helpers)"$'\n'"$script"
+  printf '%s\n' "$script"
 }
 
 cmd_stage() {
-  local sha short target_binary stage archive prepare_script finalize_script
+  local sha short target_binary stage archive prepare_script tls_script finalize_script
   local remote_home remote_base
   sha=$(git -C "$REPO_ROOT" rev-parse HEAD)
   short=${sha:0:12}
   prepare_script=$(script_stage_prepare)
+  tls_script=$(script_tls_ensure)
   finalize_script=$(script_stage_finalize "$sha")
 
   if (( DRY_RUN )); then
@@ -599,9 +830,10 @@ cmd_stage() {
       "$REPO_ROOT" "$BUILD_LOCK" "$CARGO_TARGET_DIR"
     printf '[dry-run] package release %s (camera-hub, web/, README.md, docs/FEATURE_MATRIX.md if present, SHA256SUMS)\n' "$short"
     run_remote_script "Preparing remote directories" "$prepare_script"
+    run_remote_script "Ensuring local CA and TLS certificate" "$tls_script"
     printf '\n[dry-run] scp <tmp>/camera-hub-%s.tar.gz %s:<remote-home>/.local/share/camera-hub/.incoming/%s.tar.gz\n' "$short" "$REMOTE_HOST" "$sha"
     printf '[dry-run] scp %s/deploy/camera-hub.service %s:<remote-home>/.local/share/camera-hub/.incoming/camera-hub.service (template __HUB_HOME__ -> remote $HOME)\n' "$REPO_ROOT" "$REMOTE_HOST"
-    run_remote_script "Installing release $short and starting staged hub on port 8081" "$finalize_script"
+    run_remote_script "Installing release $short and starting staged hub over HTTPS on port 8081" "$finalize_script"
     return 0
   fi
 
@@ -637,14 +869,17 @@ cmd_stage() {
   remote_home=$(resolve_remote_home)
   remote_base="$remote_home/.local/share/camera-hub"
   run_remote_script "Preparing remote directories" "$prepare_script"
+  run_remote_script "Ensuring local CA and TLS certificate" "$tls_script"
   echo "==> Uploading release $short to $REMOTE_HOST"
   scp -q "${SSH_OPTS[@]}" "$archive" "$REMOTE_HOST:$remote_base/.incoming/$sha.tar.gz"
   scp -q "${SSH_OPTS[@]}" "$REPO_ROOT/deploy/camera-hub.service" "$REMOTE_HOST:$remote_base/.incoming/camera-hub.service"
-  run_remote_script "Installing release $short and starting staged hub on port 8081" "$finalize_script"
+  run_remote_script "Installing release $short and starting staged hub over HTTPS on port 8081" "$finalize_script"
 
   echo "==> Staged release $short"
-  echo "    Staged UI:  http://$PUBLIC_HOST:8081/  (health: /api/v1/health)"
-  echo "    Legacy UI:  http://$PUBLIC_HOST:8080/  (old ustreamer units untouched)"
+  echo "    Staged UI:  https://$PUBLIC_HOST:8081/  (health: /api/v1/health; TLS-only)"
+  echo "    Legacy UI:  http://$PUBLIC_HOST:8080/   (old ustreamer units untouched, plain HTTP)"
+  echo "    TLS CA:     ~/.local/share/camera-hub/tls/ca.crt on the deployment host"
+  echo "                (copy to client devices and trust it; Browsers require HTTPS for microphone access.)"
   echo "    Note: local camera/snapshot via hub is expected to be unavailable in stage"
   echo "          because legacy ustreamer-camera.service still owns /dev/video0."
   echo "    Promote with: deploy/deploy.sh cutover --confirm"
@@ -655,11 +890,14 @@ cmd_cutover() {
     echo "ERROR: cutover stops the legacy ustreamer services; pass --confirm to proceed." >&2
     exit 2
   fi
-  local script
+  local script tls_script
+  tls_script=$(script_tls_ensure)
   script=$(script_cutover)
-  run_remote_script "Cutting over legacy ustreamer stack to camera-hub on port 8080" "$script"
+  run_remote_script "Ensuring local CA and TLS certificate" "$tls_script"
+  run_remote_script "Cutting over legacy ustreamer stack to camera-hub over HTTPS on port 8080" "$script"
   if (( ! DRY_RUN )); then
     echo "==> Cutover request finished; setup token file is ~/.local/share/camera-hub/setup-token on $REMOTE_HOST (never print it into shared logs)."
+    echo "==> TLS: CA certificate is ~/.local/share/camera-hub/tls/ca.crt on $REMOTE_HOST; copy it to client devices and trust it before opening https://$PUBLIC_HOST:8080/."
   fi
 }
 
@@ -693,6 +931,23 @@ while [[ $# -gt 0 ]]; do
     --confirm|-y)
       CONFIRM=1
       shift
+      ;;
+    --regen-tls)
+      REGEN_TLS=1
+      shift
+      ;;
+    --host-ip)
+      if [[ $# -lt 2 || -z "$2" ]]; then
+        echo "ERROR: --host-ip requires an IP address argument" >&2
+        usage >&2
+        exit 2
+      fi
+      if [[ -n "$TLS_EXTRA_IPS" ]]; then
+        TLS_EXTRA_IPS="$TLS_EXTRA_IPS,$2"
+      else
+        TLS_EXTRA_IPS=$2
+      fi
+      shift 2
       ;;
     -h|--help)
       usage

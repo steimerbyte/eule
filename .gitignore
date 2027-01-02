@@ -7,6 +7,7 @@
 /media/
 /backups/
 /setup-token
+/tls/
 /config/secrets/
 .env
 .env.*
