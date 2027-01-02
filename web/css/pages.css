@@ -794,10 +794,13 @@ html.clean-mode body > :not(#app):not(.clean-stage):not(script):not(style):not(l
 .clean-placeholder-text { font-size: var(--text-sm); max-width: 42ch; overflow-wrap: anywhere; }
 .clean-hud {
   position: fixed;
-  top: max(14px, env(safe-area-inset-top, 0px));
-  right: max(14px, env(safe-area-inset-right, 0px));
+  left: max(14px, env(safe-area-inset-left, 0px));
+  bottom: max(14px, env(safe-area-inset-bottom, 0px));
+  right: auto;
+  top: auto;
   z-index: 5;
   display: flex; align-items: center; gap: 2px;
+  flex-wrap: nowrap;
   padding: 4px;
   max-width: calc(100vw - 24px);
   border-radius: var(--radius-pill);
@@ -807,7 +810,7 @@ html.clean-mode body > :not(#app):not(.clean-stage):not(script):not(style):not(l
   backdrop-filter: blur(14px);
   transition: opacity 260ms var(--ease), transform 260ms var(--ease);
 }
-.clean-hud.is-faded { opacity: 0; pointer-events: none; transform: translateY(-6px); }
+.clean-hud.is-faded { opacity: 0; pointer-events: none; transform: translateY(6px); }
 .clean-hud-btn {
   appearance: none;
   display: inline-flex; align-items: center; justify-content: center; gap: 6px;
@@ -837,7 +840,8 @@ html.clean-mode body > :not(#app):not(.clean-stage):not(script):not(style):not(l
 .clean-tip {
   position: fixed;
   left: 50%;
-  bottom: max(16px, env(safe-area-inset-bottom, 0px));
+  top: max(14px, env(safe-area-inset-top, 0px));
+  bottom: auto;
   transform: translateX(-50%);
   z-index: 3;
   width: max-content;
@@ -854,7 +858,7 @@ html.clean-mode body > :not(#app):not(.clean-stage):not(script):not(style):not(l
   backdrop-filter: blur(10px);
   transition: opacity 260ms var(--ease), transform 260ms var(--ease);
 }
-.clean-tip.is-faded { opacity: 0; pointer-events: none; transform: translate(-50%, 6px); }
+.clean-tip.is-faded { opacity: 0; pointer-events: none; transform: translate(-50%, -6px); }
 
 /* Zen lock: chrome fades out, stops intercepting pointer events and leaves the tab order. */
 .clean-stage.is-ui-locked .clean-hud,
@@ -974,7 +978,7 @@ html.clean-mode body > :not(#app):not(.clean-stage):not(script):not(style):not(l
 .joy-status:empty { display: none; }
 
 @media (max-width: 720px) {
-  .clean-hud { top: max(10px, env(safe-area-inset-top, 0px)); right: max(10px, env(safe-area-inset-right, 0px)); padding: 3px; gap: 0; }
+  .clean-hud { left: max(10px, env(safe-area-inset-left, 0px)); bottom: max(10px, env(safe-area-inset-bottom, 0px)); right: auto; top: auto; padding: 3px; gap: 0; }
   .clean-hud-btn { width: 44px; padding: 0; }
   .clean-hud-label { display: none; }
   .clean-zoom-readout { min-width: 54px; padding: 0 4px; }

@@ -1,7 +1,8 @@
 // Clean/zen view: full-viewport black stage with the camera image only, free zoom/pan,
 // snapshot fallback, an auto-fading restore HUD and an optional virtual/PTZ joystick panel.
 // The analog stick only pans (view-steering); zooming stays on HUD/panel buttons, wheel,
-// pinch, double-click and keys. Esc/F restores the normal UI; H locks/reveals the chrome.
+// pinch, double-click and keys. Esc/F restores the normal UI; H locks/reveals the chrome;
+// V toggles native fullscreen on the stage.
 import { el, esc, loadImageWithRetry } from '../dom.js';
 import { icon } from '../icons.js';
 import { isAdmin as isAdminRole } from '../store.js';
@@ -26,8 +27,11 @@ function clamp(value, min, max) {
 }
 
 /**
- * openCleanStage({ camera, streamUrl, snapshotUrl, unavailableReason, onExit, showJoystick })
+ * openCleanStage({ camera, streamUrl, snapshotUrl, unavailableReason, onExit, showJoystick, fullscreen })
  * Returns { close } and closes any previously open clean stage.
+ * fullscreen=true requests native fullscreen on the stage synchronously (same click gesture)
+ * and auto-closes the stage when native fullscreen ends; a rejected request keeps the stage
+ * open windowed.
  */
 export function openCleanStage({
   camera,
@@ -36,6 +40,7 @@ export function openCleanStage({
   unavailableReason = '',
   onExit = null,
   showJoystick = false,
+  fullscreen = false,
 } = {}) {
   if (typeof activeClose === 'function') activeClose();
 
@@ -46,8 +51,8 @@ export function openCleanStage({
   const prevAriaHidden = appRoot?.getAttribute('aria-hidden') ?? null;
   const compactTouch = window.matchMedia('(max-width: 720px), (pointer: coarse)').matches;
   const tipText = compactTouch
-    ? 'Ziehen verschiebt · Pinch/Doppeltipp zoomt · Tippen → UI · H UI · J Joystick'
-    : 'Mausrad/Pinch zoomt · Ziehen verschiebt · Doppelklick 100 %/250 % · H UI · J Joystick · Esc/F beendet';
+    ? 'Ziehen verschiebt · Pinch/Doppeltipp zoomt · Tippen → UI · H UI · J Joystick · V Vollbild'
+    : 'Mausrad/Pinch zoomt · Ziehen verschiebt · Doppelklick 100 %/250 % · H UI · J Joystick · V Vollbild · Esc/F beendet';
   const suppressedPortals = [];
 
   let destroyed = false;
@@ -64,13 +69,15 @@ export function openCleanStage({
   let lastPointerType = 'mouse';
   let lastTap = { time: 0, x: 0, y: 0 };
   let uiLocked = false;
+  let directOpenFullscreen = Boolean(fullscreen);
+  let closeOnFullscreenExit = false;
   let inertiaRaf = null;
   const pointers = new Map();
   let drag = null;
   let pinch = null;
 
   const overlay = el(`
-    <div class="clean-stage" role="dialog" aria-modal="true" aria-label="Kamera ${esc(camName)} – freie Ansicht" tabindex="-1" data-clean-stage data-clean-source="stream" data-scale="1" data-tx="0" data-ty="0" data-ui-locked="false" data-joystick-mode="virtual" data-ptz-protocol="">
+    <div class="clean-stage" role="dialog" aria-modal="true" aria-label="Kamera ${esc(camName)} – freie Ansicht" tabindex="-1" data-clean-stage data-clean-source="stream" data-scale="1" data-tx="0" data-ty="0" data-ui-locked="false" data-clean-fullscreen="false" data-joystick-mode="virtual" data-ptz-protocol="">
       <div class="clean-viewport" data-clean-viewport>
         <img class="clean-img is-hidden" alt="Live-Bild ${esc(camName)}" decoding="async" draggable="false">
         <div class="clean-placeholder" data-clean-placeholder hidden></div>
@@ -82,6 +89,7 @@ export function openCleanStage({
         <span class="clean-hud-sep" aria-hidden="true"></span>
         <button type="button" class="clean-hud-btn" data-clean-joystick-toggle aria-label="Joystick anzeigen (J)" title="Joystick anzeigen (J)" aria-pressed="false">${icon('joystick')}<span class="clean-hud-label">Joystick</span></button>
         <button type="button" class="clean-hud-btn" data-clean-ui-toggle aria-label="UI ausblenden (H)" title="UI ausblenden (H)" aria-pressed="false">${icon('eyeOff')}<span class="clean-hud-label">UI ausblenden</span></button>
+        <button type="button" class="clean-hud-btn" data-clean-fullscreen aria-label="Vollbild (V)" title="Vollbild (V)" aria-pressed="false">${icon('maximize')}<span class="clean-hud-label">Vollbild</span></button>
         <span class="clean-hud-sep" aria-hidden="true"></span>
         <button type="button" class="clean-hud-btn clean-exit" data-clean-exit title="${compactTouch ? 'Ansicht beenden' : 'Ansicht beenden – UI einblenden (Esc / F)'}" aria-label="Ansicht beenden">${icon('x')}<span class="clean-hud-label">Beenden</span></button>
       </div>
@@ -96,6 +104,7 @@ export function openCleanStage({
   const zoomReadout = overlay.querySelector('[data-clean-reset]');
   const joystickToggle = overlay.querySelector('[data-clean-joystick-toggle]');
   const uiToggle = overlay.querySelector('[data-clean-ui-toggle]');
+  const fullscreenToggle = overlay.querySelector('[data-clean-hud] [data-clean-fullscreen]');
 
   // ---------- image source (MJPEG stream -> snapshot fallback -> placeholder) ----------
   function snapshotDimensions() {
@@ -471,6 +480,69 @@ export function openCleanStage({
     overlay.dataset.ptzError = info.error ? '1' : '0';
   }
 
+  // ---------- native fullscreen ----------
+  function fullscreenElement() {
+    return document.fullscreenElement || document.webkitFullscreenElement || null;
+  }
+
+  function exitNativeFullscreen() {
+    if (fullscreenElement() !== overlay) return;
+    const exit = document.exitFullscreen || document.webkitExitFullscreen;
+    if (!exit) return;
+    try {
+      const result = exit.call(document);
+      if (result && typeof result.catch === 'function') result.catch(() => {});
+    } catch { /* ignore unsupported fullscreen */ }
+  }
+
+  function updateFullscreenToggle() {
+    const active = fullscreenElement() === overlay;
+    fullscreenToggle.innerHTML = `${icon(active ? 'minimize' : 'maximize')}<span class="clean-hud-label">${active ? 'Vollbild beenden' : 'Vollbild'}</span>`;
+    fullscreenToggle.setAttribute('aria-pressed', String(active));
+    const label = active ? 'Vollbild beenden (V)' : 'Vollbild (V)';
+    fullscreenToggle.setAttribute('aria-label', label);
+    fullscreenToggle.title = label;
+  }
+
+  function syncFullscreenState() {
+    const active = fullscreenElement() === overlay;
+    if (active && directOpenFullscreen) closeOnFullscreenExit = true;
+    overlay.dataset.cleanFullscreen = String(active);
+    updateFullscreenToggle();
+    return active;
+  }
+
+  function requestNativeFullscreen() {
+    const request = overlay.requestFullscreen || overlay.webkitRequestFullscreen;
+    if (!request) return;
+    try {
+      const result = request.call(overlay);
+      if (result && typeof result.then === 'function') {
+        result.then(() => {
+          if (!destroyed) syncFullscreenState();
+        }).catch(() => {});
+      } else {
+        syncFullscreenState();
+      }
+    } catch { /* ignore unsupported fullscreen */ }
+  }
+
+  function toggleFullscreen() {
+    if (fullscreenElement() === overlay) exitNativeFullscreen();
+    else requestNativeFullscreen();
+  }
+
+  function onFullscreenChange() {
+    if (destroyed) return;
+    const active = syncFullscreenState();
+    if (!active && closeOnFullscreenExit) {
+      closeOnFullscreenExit = false;
+      close();
+    }
+  }
+  document.addEventListener('fullscreenchange', onFullscreenChange);
+  document.addEventListener('webkitfullscreenchange', onFullscreenChange);
+
   hud.addEventListener('pointerenter', () => {
     if (uiLocked) return;
     clearTimeout(hudTimer);
@@ -721,6 +793,12 @@ export function openCleanStage({
       toggleJoystick();
       return;
     }
+    if (key === 'v' || key === 'V') {
+      event.preventDefault();
+      event.stopPropagation();
+      toggleFullscreen();
+      return;
+    }
     if (key === 'e' || key === 'E') {
       if (uiLocked) {
         event.preventDefault();
@@ -785,6 +863,8 @@ export function openCleanStage({
       toggleJoystick();
     } else if (btn.hasAttribute('data-clean-ui-toggle')) {
       setUiLocked(true);
+    } else if (btn.hasAttribute('data-clean-fullscreen')) {
+      toggleFullscreen();
     }
   });
 
@@ -813,6 +893,7 @@ export function openCleanStage({
   overlay.appendChild(joystick.element);
   updateJoystickToggle();
   updateUiToggle();
+  updateFullscreenToggle();
 
   function suppressBodyPortals() {
     for (const node of document.querySelectorAll('body > *')) {
@@ -846,6 +927,9 @@ export function openCleanStage({
   function close() {
     if (destroyed) return;
     destroyed = true;
+    exitNativeFullscreen();
+    document.removeEventListener('fullscreenchange', onFullscreenChange);
+    document.removeEventListener('webkitfullscreenchange', onFullscreenChange);
     stopInertia();
     clearTimeout(hudTimer);
     hudTimer = null;
@@ -883,6 +967,7 @@ export function openCleanStage({
   document.body.appendChild(overlay);
   suppressBodyPortals();
   activeClose = close;
+  if (fullscreen) requestNativeFullscreen();
   if (showJoystick) {
     joystick.setOpen(true);
     updateJoystickToggle();

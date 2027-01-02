@@ -11,6 +11,14 @@ import { openCleanStage } from '../islands/clean-stage.js';
 
 const TYPE_LABELS = { local: 'Lokal', netcam: 'Netzwerk', mjpeg: 'MJPEG' };
 
+// Shared wording/icons for all direct live view options (tile dock, single dock, grid toolbar).
+const LIVE_VIEW_OPTIONS = {
+  joystick: { label: 'Joystick', title: 'Joystick – verschieben (X/Y) und zoomen (+/−) oder PTZ (wenn verfügbar)' },
+  clean: { label: 'UI ausblenden', title: 'UI ausblenden – freies Zoomen, Verschieben und Joystick' },
+  fullscreen: { label: 'Vollbild', title: 'Vollbild – Kamera direkt im Vollbild ohne UI' },
+  settings: { label: 'Einstellungen', title: 'Kamera-Einstellungen' },
+};
+
 function cameraId(cam) {
   return String(cam?.id ?? '');
 }
@@ -69,7 +77,7 @@ function tileActionsHtml(cam, isAdmin) {
       buttons.push(`<button type="button" class="tile-action" data-tile-action="retry" title="Erneut verbinden" aria-label="Erneut verbinden">${icon('refresh')}</button>`);
     }
     if (isAdmin) {
-      buttons.push(`<a class="tile-action" href="/cameras/${encodeURIComponent(cam.id)}/general" title="Kamera-Einstellungen" aria-label="Einstellungen von ${esc(cam.name || cam.id)}">${icon('settings')}</a>`);
+      buttons.push(`<a class="tile-action" href="/cameras/${encodeURIComponent(cam.id)}/general" title="${LIVE_VIEW_OPTIONS.settings.title}" aria-label="Einstellungen von ${esc(cam.name || cam.id)}">${icon('settings')}</a>`);
     }
     return buttons.join('');
   }
@@ -86,10 +94,11 @@ function tileActionsHtml(cam, isAdmin) {
       buttons.push(`<button type="button" class="tile-action" data-tile-action="custom:${esc(action.id)}" title="${esc(label)}" aria-label="Aktion: ${esc(label)}">${icon('zap')}</button>`);
     }
   }
-  buttons.push(`<button type="button" class="tile-action" data-tile-action="clean" title="UI ausblenden – freies Zoomen, Verschieben & Joystick" aria-label="UI ausblenden – freies Zoomen, Verschieben & Joystick">${icon('eyeOff')}</button>`);
-  buttons.push(`<button type="button" class="tile-action" data-tile-action="fullscreen" title="Vollbild" aria-label="Vollbild anzeigen">${icon('maximize')}</button>`);
+  buttons.push(`<button type="button" class="tile-action" data-tile-action="joystick" title="${LIVE_VIEW_OPTIONS.joystick.title}" aria-label="${LIVE_VIEW_OPTIONS.joystick.title}">${icon('joystick')}</button>`);
+  buttons.push(`<button type="button" class="tile-action" data-tile-action="clean" title="${LIVE_VIEW_OPTIONS.clean.title}" aria-label="${LIVE_VIEW_OPTIONS.clean.title}">${icon('eyeOff')}</button>`);
+  buttons.push(`<button type="button" class="tile-action" data-tile-action="fullscreen" title="${LIVE_VIEW_OPTIONS.fullscreen.title}" aria-label="${LIVE_VIEW_OPTIONS.fullscreen.title}">${icon('maximize')}</button>`);
   if (isAdmin) {
-    buttons.push(`<a class="tile-action" href="/cameras/${encodeURIComponent(cam.id)}/general" title="Kamera-Einstellungen" aria-label="Einstellungen von ${esc(cam.name || cam.id)}">${icon('settings')}</a>`);
+    buttons.push(`<a class="tile-action" href="/cameras/${encodeURIComponent(cam.id)}/general" title="${LIVE_VIEW_OPTIONS.settings.title}" aria-label="Einstellungen von ${esc(cam.name || cam.id)}">${icon('settings')}</a>`);
   }
   return buttons.join('');
 }
@@ -388,10 +397,12 @@ function buildLiveGrid({ container, isAdmin, onAction, onRetry, onClean }) {
       onClean?.(entry.controller.getData());
       return;
     }
+    if (action === 'joystick') {
+      onClean?.(entry.controller.getData(), { showJoystick: true });
+      return;
+    }
     if (action === 'fullscreen') {
-      const target = entry.node;
-      if (document.fullscreenElement) document.exitFullscreen?.();
-      else target.requestFullscreen?.().catch(() => toastError('Vollbild ist nicht verfügbar.'));
+      onClean?.(entry.controller.getData(), { fullscreen: true });
       return;
     }
     onAction(entry.controller.getData(), action, btn, entry.controller);
@@ -454,7 +465,7 @@ function liveToolbarHtml() {
       </div>
       <div class="toolbar-group">
         <span class="text-xs muted" data-live-status aria-live="polite">Aktualisiere …</span>
-        <button type="button" class="btn btn-sm" data-action="clean-view" title="UI ausblenden – freies Zoomen, Verschieben und Joystick">${icon('eyeOff')}<span>UI ausblenden</span></button>
+        <button type="button" class="btn btn-sm" data-action="clean-view" title="${LIVE_VIEW_OPTIONS.clean.title}">${icon('eyeOff')}<span>${LIVE_VIEW_OPTIONS.clean.label}</span></button>
       </div>
     </div>`;
 }
@@ -502,7 +513,7 @@ export async function render(ctx) {
   let pollTimer = null;
   let destroyed = false;
 
-  function openCleanForCam(cam, { showJoystick = false } = {}) {
+  function openCleanForCam(cam, { showJoystick = false, fullscreen = false } = {}) {
     if (!cam || cam.id === undefined || cam.id === null) return;
     const s = stateOf(cam);
     let reason = '';
@@ -514,6 +525,7 @@ export async function render(ctx) {
       snapshotUrl: cam?.urls?.snapshot_url || cam?.urls?.snapshot || `/api/v1/cameras/${encodeURIComponent(cam.id)}/snapshot.jpg`,
       unavailableReason: reason,
       showJoystick,
+      fullscreen,
     });
   }
 
@@ -634,18 +646,16 @@ export async function render(ctx) {
       buttons.push(`<button type="button" class="btn btn-primary" data-single-action="snapshot">${icon('camera')}<span>Schnappschuss</span></button>`);
       if (s.paused) buttons.push(`<button type="button" class="btn" data-single-action="resume">${icon('play')}<span>Erkennung fortsetzen</span></button>`);
       else buttons.push(`<button type="button" class="btn" data-single-action="pause">${icon('pause')}<span>Erkennung pausieren</span></button>`);
-      buttons.push(`<button type="button" class="btn" data-single-action="fullscreen">${icon('maximize')}<span>Vollbild</span></button>`);
-      buttons.push(`<button type="button" class="btn" data-single-action="clean-view" title="UI ausblenden – freies Zoomen und Verschieben">${icon('eyeOff')}<span>UI ausblenden</span></button>`);
-      buttons.push(`<button type="button" class="btn" data-single-action="joystick" title="Joystick – verschieben (X/Y) und zoomen (+/−) oder PTZ (wenn verfügbar)">${icon('joystick')}<span>Joystick</span></button>`);
-      buttons.push(`<a class="btn" href="/cameras/${encodeURIComponent(cam.id)}/general">${icon('settings')}<span>Einstellungen</span></a>`);
       for (const action of cam.actions?.buttons || []) {
         if (!action?.id) continue;
         buttons.push(`<button type="button" class="btn" data-single-action="custom:${esc(action.id)}">${icon('zap')}<span>${esc(action.name || action.id)}</span></button>`);
       }
-    } else {
-      buttons.push(`<button type="button" class="btn" data-single-action="fullscreen">${icon('maximize')}<span>Vollbild</span></button>`);
-      buttons.push(`<button type="button" class="btn" data-single-action="clean-view" title="UI ausblenden – freies Zoomen und Verschieben">${icon('eyeOff')}<span>UI ausblenden</span></button>`);
-      buttons.push(`<button type="button" class="btn" data-single-action="joystick" title="Joystick – verschieben (X/Y) und zoomen (+/−) oder PTZ (wenn verfügbar)">${icon('joystick')}<span>Joystick</span></button>`);
+    }
+    buttons.push(`<button type="button" class="btn" data-single-action="joystick" title="${LIVE_VIEW_OPTIONS.joystick.title}">${icon('joystick')}<span>${LIVE_VIEW_OPTIONS.joystick.label}</span></button>`);
+    buttons.push(`<button type="button" class="btn" data-single-action="clean-view" title="${LIVE_VIEW_OPTIONS.clean.title}">${icon('eyeOff')}<span>${LIVE_VIEW_OPTIONS.clean.label}</span></button>`);
+    buttons.push(`<button type="button" class="btn" data-single-action="fullscreen" title="${LIVE_VIEW_OPTIONS.fullscreen.title}">${icon('maximize')}<span>${LIVE_VIEW_OPTIONS.fullscreen.label}</span></button>`);
+    if (admin) {
+      buttons.push(`<a class="btn" href="/cameras/${encodeURIComponent(cam.id)}/general" title="${LIVE_VIEW_OPTIONS.settings.title}">${icon('settings')}<span>${LIVE_VIEW_OPTIONS.settings.label}</span></a>`);
     }
     buttons.push(`<a class="btn btn-ghost" href="/live">${icon('grid')}<span>Zur Übersicht</span></a>`);
     const sig = JSON.stringify(buttons);
@@ -688,9 +698,7 @@ export async function render(ctx) {
         return;
       }
       if (action === 'fullscreen') {
-        const stage = content.querySelector('.single-stage');
-        if (document.fullscreenElement) document.exitFullscreen?.();
-        else stage?.requestFullscreen?.().catch(() => toastError('Vollbild ist nicht verfügbar.'));
+        openCleanForCam(cam, { fullscreen: true });
         return;
       }
       const tileEntry = gridApi?.getTile(cam.id);
