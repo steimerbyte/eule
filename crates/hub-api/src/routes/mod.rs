@@ -6,6 +6,7 @@ mod media;
 mod settings;
 mod static_files;
 mod system;
+mod voice;
 
 use axum::Router;
 use axum::middleware;
@@ -90,6 +91,8 @@ fn camera_routes() -> Router<AppState> {
         .route("/api/v1/cameras/{id}/stream.mjpg", get(cameras::stream))
         .route("/api/v1/cameras/{id}/state", get(cameras::camera_state))
         .route("/api/v1/cameras/{id}/ptz", post(cameras::ptz))
+        .route("/api/v1/cameras/{id}/voice/detect", post(voice::detect))
+        .route("/api/v1/cameras/{id}/voice/stream", get(voice::stream))
         .route(
             "/api/v1/cameras/{id}/actions/{action}",
             post(cameras::action),

@@ -15,7 +15,9 @@ use crate::extract::RequestAuth;
 use crate::state::AppState;
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
-const CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; font-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'";
+const CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self' ws: wss:; font-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'";
+const PERMISSIONS_POLICY: &str = "camera=(), microphone=(self), geolocation=()";
+const HSTS: &str = "max-age=31536000";
 
 /// Middleware entry point: resolves auth, enforces setup/CSRF gates, applies a
 /// request timeout to bounded API calls and adds security headers.
@@ -27,14 +29,16 @@ pub async fn auth_middleware(
     let path = request.uri().path().to_owned();
     let method = request.method().clone();
     if let Err(error) = check_origin(&method, request.headers()) {
-        return with_security_headers(error.into_response());
+        return with_security_headers(error.into_response(), state.config.tls_enabled);
     }
     let auth = match resolve_auth(&state, request.headers()).await {
         Ok(auth) => auth,
-        Err(error) => return with_security_headers(error.into_response()),
+        Err(error) => {
+            return with_security_headers(error.into_response(), state.config.tls_enabled);
+        }
     };
     if let Err(error) = check_gates(&auth, &method, &path, request.headers()) {
-        return with_security_headers(error.into_response());
+        return with_security_headers(error.into_response(), state.config.tls_enabled);
     }
     request.extensions_mut().insert(auth);
     let response = if should_timeout(&path, &method) {
@@ -45,7 +49,7 @@ pub async fn auth_middleware(
     } else {
         next.run(request).await
     };
-    with_security_headers(response)
+    with_security_headers(response, state.config.tls_enabled)
 }
 
 async fn resolve_auth(state: &AppState, headers: &HeaderMap) -> Result<RequestAuth, ApiError> {
@@ -144,6 +148,47 @@ fn session_cookie(headers: &HeaderMap) -> Option<String> {
 struct HostPort {
     host: String,
     port: Option<u16>,
+}
+
+/// Strict Origin/Host check for WebSocket upgrades: Origin is required, its
+/// scheme must match the request TLS mode, and `Sec-Fetch-Site: cross-site` is
+/// rejected.
+pub(crate) fn strict_origin_matches(headers: &HeaderMap, https_required: bool) -> bool {
+    if is_cross_site_fetch(headers) {
+        return false;
+    }
+    let Some(origin) = headers.get(header::ORIGIN) else {
+        return false;
+    };
+    let Ok(origin_text) = origin.to_str() else {
+        return false;
+    };
+    let Some((scheme, authority_text)) = origin_text.split_once("://") else {
+        return false;
+    };
+    let scheme = scheme.to_ascii_lowercase();
+    let default_port = match scheme.as_str() {
+        "https" => 443,
+        "http" if !https_required => 80,
+        _ => return false,
+    };
+    let Some(origin_authority) = parse_host_port(authority_text) else {
+        return false;
+    };
+    let Some(host_header) = headers
+        .get(header::HOST)
+        .and_then(|value| value.to_str().ok())
+    else {
+        return false;
+    };
+    let Some(host_authority) = parse_host_port(host_header.trim()) else {
+        return false;
+    };
+    origin_authority
+        .host
+        .eq_ignore_ascii_case(&host_authority.host)
+        && host_authority.port.unwrap_or(default_port)
+            == origin_authority.port.unwrap_or(default_port)
 }
 
 fn check_origin(method: &Method, headers: &HeaderMap) -> Result<(), ApiError> {
@@ -285,7 +330,7 @@ fn verify_csrf(auth: &RequestAuth, headers: &HeaderMap) -> Result<(), ApiError> 
     }
 }
 
-fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
+pub(crate) fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
     if left.len() != right.len() {
         return false;
     }
@@ -297,7 +342,7 @@ fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
 }
 
 fn should_timeout(path: &str, method: &Method) -> bool {
-    if *method == Method::GET && path.ends_with("/stream.mjpg") {
+    if *method == Method::GET && (path.ends_with("/stream.mjpg") || is_voice_stream_path(path)) {
         return false;
     }
     if !path.starts_with("/api/") {
@@ -309,7 +354,16 @@ fn should_timeout(path: &str, method: &Method) -> bool {
         || path.ends_with("/media/timelapse"))
 }
 
-fn with_security_headers(mut response: Response) -> Response {
+/// Matches `/api/v1/cameras/{id}/voice/stream`, tolerating percent-encoding
+/// and trailing slashes so the request timeout can never interrupt a live
+/// WebSocket upgrade.
+fn is_voice_stream_path(path: &str) -> bool {
+    let decoded = percent_encoding::percent_decode_str(path).decode_utf8_lossy();
+    let trimmed = decoded.trim_end_matches('/');
+    trimmed.starts_with("/api/v1/cameras/") && trimmed.ends_with("/voice/stream")
+}
+
+fn with_security_headers(mut response: Response, tls_enabled: bool) -> Response {
     let headers = response.headers_mut();
     headers
         .entry(header::X_CONTENT_TYPE_OPTIONS)
@@ -325,9 +379,12 @@ fn with_security_headers(mut response: Response) -> Response {
         .or_insert_with(|| header::HeaderValue::from_static(CSP));
     headers
         .entry(header::HeaderName::from_static("permissions-policy"))
-        .or_insert_with(|| {
-            header::HeaderValue::from_static("camera=(), microphone=(), geolocation=()")
-        });
+        .or_insert_with(|| header::HeaderValue::from_static(PERMISSIONS_POLICY));
+    if tls_enabled {
+        headers
+            .entry(header::HeaderName::from_static("strict-transport-security"))
+            .or_insert_with(|| header::HeaderValue::from_static(HSTS));
+    }
     response
 }
 

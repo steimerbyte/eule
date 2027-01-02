@@ -558,6 +558,11 @@ async fn static_spa_fallback_security_and_error_shapes() {
     let csp = index.header("content-security-policy").unwrap_or_default();
     assert!(csp.contains("script-src 'self'"));
     assert!(csp.contains("style-src 'self' 'unsafe-inline'"));
+    assert!(csp.contains("connect-src 'self' ws: wss:"));
+    assert_eq!(
+        index.header("permissions-policy").as_deref(),
+        Some("camera=(), microphone=(self), geolocation=()")
+    );
     assert_eq!(
         index.header("x-content-type-options").as_deref(),
         Some("nosniff")

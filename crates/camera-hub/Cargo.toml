@@ -14,6 +14,12 @@ axum.workspace = true
 hub-api = { path = "../hub-api" }
 hub-auth = { path = "../hub-auth" }
 hub-store = { path = "../hub-store" }
+rustls.workspace = true
 tokio.workspace = true
+tokio-rustls.workspace = true
+tower.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

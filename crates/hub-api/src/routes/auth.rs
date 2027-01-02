@@ -71,7 +71,12 @@ pub async fn setup_submit(
         .complete_setup(&request.token, &request.username, &request.password)?;
     let body = grant.me_response(false);
     let mut response = ok(&body)?;
-    let secure = is_https(&headers, peer.ip(), &state.config.trusted_proxies);
+    let secure = is_https(
+        &headers,
+        peer.ip(),
+        &state.config.trusted_proxies,
+        state.config.tls_enabled,
+    );
     set_cookie(&mut response, &session_cookie(&grant.token, secure))?;
     Ok(response)
 }
@@ -89,7 +94,12 @@ pub async fn login(
     let setup_required = state.auth.setup_status()?.setup_required;
     let body = grant.me_response(setup_required);
     let mut response = ok(&body)?;
-    let secure = is_https(&headers, peer.ip(), &state.config.trusted_proxies);
+    let secure = is_https(
+        &headers,
+        peer.ip(),
+        &state.config.trusted_proxies,
+        state.config.tls_enabled,
+    );
     set_cookie(&mut response, &session_cookie(&grant.token, secure))?;
     Ok(response)
 }
@@ -110,7 +120,12 @@ pub async fn logout(
         .ok_or_else(|| ApiError::unauthorized("not authenticated"))?;
     state.auth.logout(token)?;
     let mut response = pure_ok()?;
-    let secure = is_https(&headers, peer.ip(), &state.config.trusted_proxies);
+    let secure = is_https(
+        &headers,
+        peer.ip(),
+        &state.config.trusted_proxies,
+        state.config.tls_enabled,
+    );
     set_cookie(&mut response, &clear_session_cookie(secure))?;
     Ok(response)
 }

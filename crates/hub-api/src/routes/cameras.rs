@@ -270,7 +270,11 @@ pub async fn camera_state(
     auth.require_authenticated()?;
     let id = parse_camera_id(&id_text)?;
     let _camera = camera_for_read(&state, &auth, id)?;
-    ok(&state.camera_state(id).await)
+    let mut camera_state = state.camera_state(id).await;
+    if !auth.is_admin() {
+        camera_state.voice = None;
+    }
+    ok(&camera_state)
 }
 
 pub async fn ptz(

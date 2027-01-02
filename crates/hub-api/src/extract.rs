@@ -274,8 +274,16 @@ pub fn client_ip(headers: &HeaderMap, peer: IpAddr, trusted_proxies: &[TrustedPr
     peer.to_string()
 }
 
-/// Returns whether a request was made over HTTPS (direct or via trusted proxy).
-pub fn is_https(headers: &HeaderMap, peer: IpAddr, trusted_proxies: &[TrustedProxy]) -> bool {
+/// Returns whether a request was made over HTTPS (built-in TLS or trusted proxy).
+pub fn is_https(
+    headers: &HeaderMap,
+    peer: IpAddr,
+    trusted_proxies: &[TrustedProxy],
+    tls_enabled: bool,
+) -> bool {
+    if tls_enabled {
+        return true;
+    }
     if !is_trusted_proxy(peer, trusted_proxies) {
         return false;
     }

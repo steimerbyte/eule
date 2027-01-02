@@ -63,18 +63,32 @@ pub struct TestApp {
 
 impl TestApp {
     pub async fn new() -> Self {
-        Self::create(Vec::new(), None).await
+        Self::create(Vec::new(), None, None, None, false).await
     }
 
     pub async fn new_with_trusted_proxies(trusted_proxies: Vec<TrustedProxy>) -> Self {
-        Self::create(trusted_proxies, None).await
+        Self::create(trusted_proxies, None, None, None, false).await
     }
 
     pub async fn new_with_v4l2_ctl(script: &str) -> Self {
-        Self::create(Vec::new(), Some(script)).await
+        Self::create(Vec::new(), Some(script), None, None, false).await
     }
 
-    async fn create(trusted_proxies: Vec<TrustedProxy>, v4l2_ctl_script: Option<&str>) -> Self {
+    pub async fn new_with_voice(pactl_script: Option<&str>, ffmpeg_script: Option<&str>) -> Self {
+        Self::create(Vec::new(), None, pactl_script, ffmpeg_script, false).await
+    }
+
+    pub async fn new_with_tls_enabled(tls_enabled: bool) -> Self {
+        Self::create(Vec::new(), None, None, None, tls_enabled).await
+    }
+
+    async fn create(
+        trusted_proxies: Vec<TrustedProxy>,
+        v4l2_ctl_script: Option<&str>,
+        pactl_script: Option<&str>,
+        ffmpeg_script: Option<&str>,
+        tls_enabled: bool,
+    ) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         let data_dir = root.join("data");
@@ -105,11 +119,13 @@ impl TestApp {
             web_dir: web_dir.clone(),
             setup_token_path: setup_token_path.clone(),
             ustreamer_bin: root.join("missing-ustreamer"),
-            ffmpeg_bin: root.join("missing-ffmpeg"),
-            v4l2_ctl_bin: fake_v4l2_ctl(root, v4l2_ctl_script),
+            ffmpeg_bin: fake_script(root, "fake-ffmpeg", "missing-ffmpeg", ffmpeg_script),
+            v4l2_ctl_bin: fake_script(root, "fake-v4l2ctl", "missing-v4l2ctl", v4l2_ctl_script),
+            pactl_bin: fake_script(root, "fake-pactl", "missing-pactl", pactl_script),
             port_base: 19_000,
             retry_interval: Duration::from_secs(5),
             trusted_proxies,
+            tls_enabled,
         };
         let state = AppState::initialize(config).await.unwrap();
         let router = build_router(state.clone());
@@ -307,11 +323,11 @@ impl TestApp {
     }
 }
 
-fn fake_v4l2_ctl(root: &Path, script: Option<&str>) -> PathBuf {
+fn fake_script(root: &Path, name: &str, missing_name: &str, script: Option<&str>) -> PathBuf {
     let Some(script) = script else {
-        return root.join("missing-v4l2ctl");
+        return root.join(missing_name);
     };
-    let path = root.join("fake-v4l2ctl");
+    let path = root.join(name);
     fs::write(&path, script).unwrap();
     fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
     path

@@ -25,8 +25,15 @@ async fn health_manifest_openapi_and_security_headers() {
     assert!(body["version"].as_str().is_some_and(|v| !v.is_empty()));
     let csp = health.header("content-security-policy").unwrap_or_default();
     assert!(csp.contains("default-src 'self'"));
+    assert!(csp.contains("script-src 'self'"));
     assert!(csp.contains("style-src 'self' 'unsafe-inline'"));
+    assert!(csp.contains("connect-src 'self' ws: wss:"));
     assert!(csp.contains("frame-ancestors 'none'"));
+    assert_eq!(
+        health.header("permissions-policy").as_deref(),
+        Some("camera=(), microphone=(self), geolocation=()")
+    );
+    assert!(health.header("strict-transport-security").is_none());
     assert_eq!(
         health.header("x-content-type-options").as_deref(),
         Some("nosniff")

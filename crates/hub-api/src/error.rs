@@ -219,6 +219,12 @@ impl From<CaptureError> for ApiError {
                 Self::conflict(format!("ptz not available: {reason}"))
             }
             CaptureError::PtzFailed(_) => Self::bad_gateway("ptz request failed"),
+            CaptureError::VoiceUnavailable(reason) => {
+                Self::conflict(format!("voice not available: {reason}"))
+            }
+            CaptureError::VoiceUnsupported(_) => Self::bad_request("voice output not supported"),
+            CaptureError::VoiceBusy(_) => Self::conflict("voice output is busy"),
+            CaptureError::VoiceFailed(_) => Self::bad_gateway("voice playback failed"),
             CaptureError::DuplicateDevice { .. } => Self::bad_request(error.to_string()),
             CaptureError::Snapshot(_)
             | CaptureError::Upstream(_)

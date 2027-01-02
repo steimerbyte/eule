@@ -49,14 +49,21 @@ fn schemas() -> Value {
     json!({
         "Error": {"type": "object", "required": ["error"], "properties": {"error": {"type": "string"}}},
         "Settings": {"type": "object", "description": "Global hub settings document (general, storage, system)."},
-        "CameraConfig": {"type": "object", "description": "Full camera configuration; secrets are write-only.", "properties": {"ptz": {"$ref": "#/components/schemas/PtzSettings"}}},
-        "CameraPublic": {"type": "object", "description": "Redacted camera configuration with urls and runtime state.", "properties": {"ptz": {"$ref": "#/components/schemas/PtzSettingsPublic"}, "state": {"$ref": "#/components/schemas/CameraState"}}},
-        "CameraState": {"type": "object", "properties": {"online": {"type": "boolean"}, "motion": {"type": "boolean"}, "paused": {"type": "boolean"}, "recording": {"type": "boolean"}, "last_motion_at": {"type": "string", "nullable": true}, "last_error": {"type": "string", "nullable": true}, "ptz": {"$ref": "#/components/schemas/PtzCapability"}}},
+        "CameraConfig": {"type": "object", "description": "Full camera configuration; secrets are write-only.", "properties": {"ptz": {"$ref": "#/components/schemas/PtzSettings"}, "voice": {"$ref": "#/components/schemas/VoiceSettings"}}},
+        "CameraPublic": {"type": "object", "description": "Redacted camera configuration with urls and runtime state.", "properties": {"ptz": {"$ref": "#/components/schemas/PtzSettingsPublic"}, "voice": {"$ref": "#/components/schemas/VoiceSettingsPublic", "nullable": true, "description": "Admin-only; omitted/null for guests."}, "state": {"$ref": "#/components/schemas/CameraState"}}},
+        "CameraState": {"type": "object", "properties": {"online": {"type": "boolean"}, "motion": {"type": "boolean"}, "paused": {"type": "boolean"}, "recording": {"type": "boolean"}, "last_motion_at": {"type": "string", "nullable": true}, "last_error": {"type": "string", "nullable": true}, "ptz": {"$ref": "#/components/schemas/PtzCapability"}, "voice": {"$ref": "#/components/schemas/VoiceState", "nullable": true, "description": "Admin-only; omitted/null for guests."}}},
         "PtzSettings": {"type": "object", "properties": {"enabled": {"type": "boolean"}, "device_url": {"type": "string"}, "profile_token": {"type": "string"}, "username": {"type": "string"}, "password": {"type": "string", "writeOnly": true}}},
         "PtzSettingsPublic": {"type": "object", "properties": {"enabled": {"type": "boolean"}, "device_url": {"type": "string"}, "profile_token": {"type": "string"}, "username": {"type": "string"}, "password_set": {"type": "boolean"}}},
         "PtzCapability": {"type": "object", "properties": {"available": {"type": "boolean"}, "protocol": {"type": "string", "enum": ["onvif", "v4l2"], "nullable": true}, "detected": {"type": "boolean"}, "reason": {"type": "string", "nullable": true}, "detected_at": {"type": "string", "nullable": true}}},
         "PtzRequest": {"type": "object", "required": ["action"], "additionalProperties": false, "properties": {"action": {"type": "string", "enum": ["detect", "move", "stop"]}, "pan": {"type": "number", "minimum": -1, "maximum": 1, "nullable": true}, "tilt": {"type": "number", "minimum": -1, "maximum": 1, "nullable": true}, "zoom": {"type": "number", "minimum": -1, "maximum": 1, "nullable": true}}},
         "PtzResponse": {"type": "object", "required": ["ok", "ptz"], "properties": {"ok": {"type": "boolean"}, "ptz": {"$ref": "#/components/schemas/PtzCapability"}}},
+        "VoiceOutput": {"type": "string", "enum": ["system", "camera"], "default": "system"},
+        "VoiceProtocol": {"type": "string", "enum": ["system", "onvif"]},
+        "VoiceSettings": {"type": "object", "additionalProperties": false, "properties": {"output": {"$ref": "#/components/schemas/VoiceOutput"}}},
+        "VoiceSettingsPublic": {"type": "object", "additionalProperties": false, "properties": {"output": {"$ref": "#/components/schemas/VoiceOutput"}}},
+        "VoiceCapability": {"type": "object", "properties": {"available": {"type": "boolean"}, "protocol": {"$ref": "#/components/schemas/VoiceProtocol", "nullable": true}, "detected": {"type": "boolean"}, "reason": {"type": "string", "nullable": true}, "detected_at": {"type": "string", "nullable": true}}},
+        "VoiceState": {"type": "object", "properties": {"active": {"type": "boolean"}, "active_output": {"$ref": "#/components/schemas/VoiceOutput", "nullable": true}, "system_speaker": {"$ref": "#/components/schemas/VoiceCapability"}, "camera_speaker": {"$ref": "#/components/schemas/VoiceCapability"}}},
+        "VoiceDetectResponse": {"type": "object", "required": ["ok", "voice"], "properties": {"ok": {"type": "boolean"}, "voice": {"$ref": "#/components/schemas/VoiceState"}}},
         "EventRecord": {"type": "object", "properties": {"id": {"type": "integer"}, "camera_id": {"type": "integer"}, "type": {"type": "string", "enum": ["motion", "snapshot", "movie", "action"]}, "started_at": {"type": "string"}, "ended_at": {"type": "string", "nullable": true}, "details": {"type": "string"}, "picture_path": {"type": "string", "nullable": true}, "movie_path": {"type": "string", "nullable": true}}},
         "MediaItem": {"type": "object", "properties": {"path": {"type": "string"}, "name": {"type": "string"}, "kind": {"type": "string"}, "size_bytes": {"type": "integer"}, "mtime": {"type": "integer"}, "date": {"type": "string"}, "duration_seconds": {"type": "number"}, "thumbnail_url": {"type": "string"}, "url": {"type": "string"}}},
         "MediaPage": {"type": "object", "properties": {"items": {"type": "array", "items": {"$ref": "#/components/schemas/MediaItem"}}, "next_cursor": {"type": "string", "nullable": true}}},
@@ -110,6 +117,8 @@ fn paths() -> Value {
         "/api/v1/cameras/{id}/stream.mjpg": {"get": binary_op("Live MJPEG stream proxy", "cameras")},
         "/api/v1/cameras/{id}/state": {"get": op_with_path("Camera runtime state", "cameras", "CameraState", "id")},
         "/api/v1/cameras/{id}/ptz": {"post": ptz_op()},
+        "/api/v1/cameras/{id}/voice/detect": {"post": voice_detect_op()},
+        "/api/v1/cameras/{id}/voice/stream": {"get": voice_stream_op()},
         "/api/v1/cameras/{id}/actions/{action}": {"post": op_with_params("Run built-in or custom camera action", "cameras", "ok", &["id", "action"])},
         "/api/v1/cameras/{id}/events": {"get": op_with_path("List camera events (newest first)", "cameras", "ok", "id")},
         "/api/v1/cameras/{id}/notifications/test": {"post": op_with_path("Test a notification or upload config", "cameras", "ok", "id")},
@@ -195,6 +204,33 @@ fn ptz_op() -> Value {
             "400": error_response(), "401": error_response(), "403": error_response(),
             "404": error_response(), "409": error_response(), "415": error_response(),
             "502": error_response()
+        }
+    })
+}
+
+fn voice_detect_op() -> Value {
+    json!({
+        "summary": "Detect system and camera speaker capabilities (admin; API key allowed; CSRF for sessions)",
+        "tags": ["cameras"],
+        "parameters": path_parameters(&["id"]),
+        "responses": {
+            "200": {"description": "OK", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/VoiceDetectResponse"}}}},
+            "401": error_response(), "403": error_response(), "404": error_response()
+        }
+    })
+}
+
+fn voice_stream_op() -> Value {
+    json!({
+        "summary": "WebSocket live voice output to the system speaker (admin browser session)",
+        "description": "WebSocket upgrade endpoint. Requires an admin browser session (API keys are rejected with 403), a matching Origin/Host header and, when auth is enabled, the session CSRF token in the first frame. Wire protocol: client sends {\"type\":\"start\",\"output\":\"system\"|\"camera\",\"csrf_token\":\"...\"} within 5 s; server replies {\"type\":\"ready\",\"output\":\"system\",\"max_seconds\":60,\"format\":\"pcm_s16le\",\"sample_rate\":16000,\"channels\":1}; client streams binary PCM frames (<= 8 KiB each, <= 4 MiB total, <= 60 s, idle timeout 5 s) and ends with {\"type\":\"stop\"}; server answers {\"type\":\"stopped\"} and closes 1000. In-band errors use {\"type\":\"error\",\"code\",\"message\"} with close codes 4400 bad_request, 4401 unauthorized, 4403 forbidden, 4408 timeout, 4409 busy, 4415 unsupported, 4503 unavailable, 1009 message too big, 1011 player_error. Camera output is detection-only in v1 (unsupported/4415). Concurrent sessions are capped at 4.",
+        "tags": ["cameras"],
+        "parameters": path_parameters(&["id"]),
+        "x-websocket": true,
+        "responses": {
+            "101": {"description": "Switching Protocols (WebSocket)"},
+            "401": error_response(), "403": error_response(), "404": error_response(),
+            "503": error_response()
         }
     })
 }

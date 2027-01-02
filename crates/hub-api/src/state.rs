@@ -18,7 +18,7 @@ use hub_media::{MediaError, MediaManager, StreamUrlProvider};
 use hub_motion::{MotionConfig, MotionManager};
 use hub_store::{Store, StoreError};
 use thiserror::Error;
-use tokio::sync::watch;
+use tokio::sync::{Semaphore, watch};
 use tokio::task::JoinHandle;
 
 use crate::adapters::{HubMotionSink, MovieEventSinkImpl, StoreEventAdapter};
@@ -27,6 +27,8 @@ use crate::trusted_proxy::TrustedProxy;
 
 const MAINTENANCE_INTERVAL: Duration = Duration::from_secs(30);
 const BACKGROUND_STOP_TIMEOUT: Duration = Duration::from_secs(5);
+/// Maximum concurrent voice WebSocket sessions (including pending upgrades).
+pub const MAX_VOICE_SESSIONS: usize = 4;
 
 /// Shared, swappable media manager handle.
 pub type SharedMedia = Arc<RwLock<Arc<MediaManager>>>;
@@ -46,17 +48,23 @@ pub struct HubConfig {
     pub ffmpeg_bin: PathBuf,
     /// v4l2-ctl binary path (discovery and local source probes).
     pub v4l2_ctl_bin: PathBuf,
+    /// pactl binary path (system speaker detection/discovery).
+    pub pactl_bin: PathBuf,
     /// Base loopback port for per-camera ustreamer children.
     pub port_base: u16,
     /// Stale reconciliation retry interval.
     pub retry_interval: Duration,
     /// Reverse-proxy peers whose forwarded headers are honored.
     pub trusted_proxies: Vec<TrustedProxy>,
+    /// Whether the built-in TLS listener terminates HTTPS (Secure cookies, HSTS).
+    pub tls_enabled: bool,
 }
 
 impl HubConfig {
     /// Default v4l2-ctl binary path.
     pub const DEFAULT_V4L2_CTL: &'static str = "v4l2-ctl";
+    /// Default pactl binary path.
+    pub const DEFAULT_PACTL_BIN: &'static str = "/usr/bin/pactl";
     /// Default loopback port base for ustreamer children.
     pub const DEFAULT_PORT_BASE: u16 = 19_000;
 }
@@ -137,6 +145,8 @@ pub struct AppStateInner {
     pub hub_started: Instant,
     /// ffmpeg binary path.
     pub ffmpeg_bin: PathBuf,
+    /// Bounded voice WebSocket sessions (pending upgrades and active talkers).
+    pub voice_sessions: Arc<Semaphore>,
 }
 
 impl AppState {
@@ -181,6 +191,7 @@ impl AppState {
                 background: Mutex::new(Vec::new()),
                 hub_started: Instant::now(),
                 ffmpeg_bin: config.ffmpeg_bin,
+                voice_sessions: Arc::new(Semaphore::new(MAX_VOICE_SESSIONS)),
             }),
         };
         state.initial_sync().await;
@@ -362,6 +373,7 @@ fn capture_config(config: &HubConfig, settings: &Settings) -> CaptureConfig {
         ustreamer_bin: config.ustreamer_bin.clone(),
         ffmpeg_bin: config.ffmpeg_bin.clone(),
         v4l2_ctl_bin: config.v4l2_ctl_bin.clone(),
+        pactl_bin: config.pactl_bin.clone(),
         port_base: config.port_base,
         timezone: settings.general.timezone.clone(),
         ..CaptureConfig::default()
