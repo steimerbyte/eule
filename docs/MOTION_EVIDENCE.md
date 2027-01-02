@@ -35,6 +35,23 @@ Production camera 1 ran with the default motion configuration:
   frame; the same stale-baseline mechanism applies to persistent static scene
   or object changes, not only illumination drift.
 
+## Why ~6 s captures appear with only 7 event rows
+
+Camera 1 had `pictures.mode=motion-triggered` and
+`motion.min_interval_seconds=5` while the motion loop ticks once per second.
+During an active event, every motion frame requests a motion-triggered snapshot
+through the 5 s rate limiter, producing the observed ~5-6 s cadence (median
+6.0 s, minimum 5.0 s).
+
+Snapshot persistence does not create event rows: only motion event start
+(`StoreEventAdapter::start_event`) inserts a motion event. Subsequent active
+event snapshots reuse the active event id and update the event picture path via
+`COALESCE`, leaving additional pictures unlinked. An event ends only after
+`event_gap_seconds=10` without motion; the stale-baseline bug kept `motion=true`
+continuously, so events 9 and 10 stayed active (interrupted by a service
+restart) and the active event snapshot rate limiter kept writing captures every
+~6 s. This accounts for 26,485 motion pictures without their own DB event row.
+
 ## Live raw frame sample
 
 75 raw JPEG snapshots were pulled read-only from the live camera at ~1 fps and
