@@ -9,6 +9,17 @@ use jpeg_decoder::{Decoder, PixelFormat};
 use crate::types::{ANALYSIS_HEIGHT, ANALYSIS_PIXELS, ANALYSIS_WIDTH};
 use crate::{MotionBbox, MotionError};
 
+/// Fraction of the motion threshold below which adjacent-frame changes count as stable.
+const STABLE_FRACTION: f64 = 0.05;
+/// Consecutive stable motion frames before the baseline adopts the current scene.
+const STABLE_FRAMES_TO_REBASELINE: u32 = 2;
+/// Maximum gain compensated by the illumination-normalized frame diff.
+const MAX_ILLUMINATION_GAIN: f64 = 8.0;
+/// Below this luminance variance the frame is treated as flat (offset-only fit).
+const MIN_ILLUMINATION_VARIANCE: f64 = 16.0;
+/// Automatic noise tuning never raises the noise floor by more than this offset.
+const MAX_TUNED_NOISE_OFFSET: u32 = 64;
+
 /// Downscaled 64x36 grayscale analysis frame plus original frame dimensions.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct GrayFrame {
@@ -173,6 +184,8 @@ pub(crate) struct MotionDetector {
     masked: Vec<bool>,
     active_pixels: u32,
     baseline: Option<GrayFrame>,
+    previous: Option<GrayFrame>,
+    stable_frames: u32,
     tuned_threshold: f64,
     tuned_noise: u32,
     consecutive_motion_frames: u32,
@@ -189,6 +202,8 @@ impl MotionDetector {
             masked,
             active_pixels,
             baseline: None,
+            previous: None,
+            stable_frames: 0,
             tuned_threshold,
             tuned_noise: settings.noise_level,
             consecutive_motion_frames: 0,
@@ -198,28 +213,23 @@ impl MotionDetector {
     /// Evaluates `frame` against the baseline, updating baseline and adaptive tuning.
     pub(crate) fn evaluate(&mut self, frame: &GrayFrame) -> DiffResult {
         let Some(baseline) = self.baseline.as_ref() else {
-            self.baseline = Some(frame.clone());
+            self.adopt_baseline(frame);
             return DiffResult::empty(false, false);
         };
         let mean_baseline = mean_luma(&baseline.pixels, &self.masked);
         let mean_current = mean_luma(&frame.pixels, &self.masked);
         if self.light_switch_triggered(mean_baseline, mean_current) {
-            self.baseline = Some(frame.clone());
+            self.adopt_baseline(frame);
             self.consecutive_motion_frames = 0;
             return DiffResult::empty(true, true);
         }
-        let effective_noise = if self.settings.noise_tune {
-            self.tuned_noise
-        } else {
-            self.settings.noise_level
-        };
+        let effective_noise = self.effective_noise();
         let changed = self.changed_mask(frame, baseline, effective_noise);
         let changed_count = changed.iter().filter(|&&value| value).count() as u32;
         let changed_percent = self.changed_percent(changed_count);
         let bbox = bbox_from_changed(&changed, frame.width, frame.height);
-        let maximum = f64::from(self.settings.threshold_maximum);
-        if changed_percent > maximum {
-            self.baseline = Some(frame.clone());
+        if changed_percent > f64::from(self.settings.threshold_maximum) {
+            self.adopt_baseline(frame);
             self.consecutive_motion_frames = 0;
             let mut result = DiffResult::empty(false, true);
             result.changed_percent = changed_percent;
@@ -227,11 +237,24 @@ impl MotionDetector {
             return result;
         }
         let motion = changed_percent > self.effective_threshold();
+        if motion && self.persistent_change_settled(frame, effective_noise) {
+            self.adopt_baseline(frame);
+            self.consecutive_motion_frames = 0;
+            return DiffResult {
+                motion: false,
+                motion_frames: 0,
+                changed_percent,
+                bbox,
+                light_switch: false,
+                suppressed: false,
+            };
+        }
         if motion {
             self.consecutive_motion_frames = self.consecutive_motion_frames.saturating_add(1);
+            self.previous = Some(frame.clone());
         } else {
             self.consecutive_motion_frames = 0;
-            self.baseline = Some(frame.clone());
+            self.adopt_baseline(frame);
         }
         self.update_tuning(motion, changed_count);
         DiffResult {
@@ -244,19 +267,44 @@ impl MotionDetector {
         }
     }
 
+    fn adopt_baseline(&mut self, frame: &GrayFrame) {
+        self.baseline = Some(frame.clone());
+        self.previous = Some(frame.clone());
+        self.stable_frames = 0;
+    }
+
+    fn persistent_change_settled(&mut self, frame: &GrayFrame, noise: u32) -> bool {
+        let stable = match self.previous.as_ref() {
+            Some(previous) => {
+                let changed = self.changed_mask(frame, previous, noise);
+                let count = changed.iter().filter(|&&value| value).count() as u32;
+                self.changed_percent(count) <= self.effective_threshold() * STABLE_FRACTION
+            }
+            None => false,
+        };
+        if stable {
+            self.stable_frames = self.stable_frames.saturating_add(1);
+        } else {
+            self.stable_frames = 0;
+        }
+        stable && self.stable_frames >= STABLE_FRAMES_TO_REBASELINE
+    }
+
     fn changed_mask(&self, frame: &GrayFrame, baseline: &GrayFrame, noise: u32) -> Vec<bool> {
         let pixel_threshold = self
             .settings
             .pixel_diff_threshold
             .saturating_add(noise)
             .min(255);
+        let threshold = f64::from(pixel_threshold);
+        let (gain, offset) = fit_illumination(baseline, frame, &self.masked);
         let mut changed = vec![false; ANALYSIS_PIXELS];
         for index in 0..ANALYSIS_PIXELS {
             if self.masked[index] {
                 continue;
             }
-            let difference = frame.pixels[index].abs_diff(baseline.pixels[index]);
-            if u32::from(difference) > pixel_threshold {
+            let predicted = gain * f64::from(baseline.pixels[index]) + offset;
+            if (f64::from(frame.pixels[index]) - predicted).abs() > threshold {
                 changed[index] = true;
             }
         }
@@ -290,28 +338,74 @@ impl MotionDetector {
         }
     }
 
+    fn effective_noise(&self) -> u32 {
+        if self.settings.noise_tune {
+            self.tuned_noise
+        } else {
+            self.settings.noise_level
+        }
+    }
+
     fn update_tuning(&mut self, motion: bool, changed_count: u32) {
         let maximum = f64::from(self.settings.threshold_maximum);
         if self.settings.threshold_tune {
+            let target = self.settings.threshold_percent.min(maximum);
             if motion {
                 self.tuned_threshold *= 0.95;
             } else {
-                let target = self.settings.threshold_percent.min(maximum);
                 self.tuned_threshold += (target - self.tuned_threshold) * 0.01;
             }
-            self.tuned_threshold = self.tuned_threshold.clamp(0.0, maximum);
+            self.tuned_threshold = self.tuned_threshold.clamp(target * 0.5, maximum);
         }
         if self.settings.noise_tune {
-            if motion {
+            let ceiling = self
+                .settings
+                .noise_level
+                .saturating_add(MAX_TUNED_NOISE_OFFSET)
+                .min(255);
+            if motion || changed_count == 0 {
                 self.tuned_noise = self
                     .tuned_noise
                     .saturating_sub(1)
                     .max(self.settings.noise_level);
-            } else if changed_count > 0 {
-                self.tuned_noise = self.tuned_noise.saturating_add(1);
+            } else {
+                self.tuned_noise = self.tuned_noise.saturating_add(1).min(ceiling);
             }
         }
     }
+}
+
+/// Fits a robust global affine luma mapping from baseline to current frame.
+fn fit_illumination(baseline: &GrayFrame, frame: &GrayFrame, masked: &[bool]) -> (f64, f64) {
+    let mut count = 0.0_f64;
+    let mut sum_baseline = 0.0_f64;
+    let mut sum_frame = 0.0_f64;
+    let mut sum_baseline_sq = 0.0_f64;
+    let mut sum_cross = 0.0_f64;
+    for (index, &is_masked) in masked.iter().enumerate() {
+        if is_masked {
+            continue;
+        }
+        let baseline_luma = f64::from(baseline.pixels[index]);
+        let frame_luma = f64::from(frame.pixels[index]);
+        count += 1.0;
+        sum_baseline += baseline_luma;
+        sum_frame += frame_luma;
+        sum_baseline_sq += baseline_luma * baseline_luma;
+        sum_cross += baseline_luma * frame_luma;
+    }
+    if count < 2.0 {
+        return (1.0, 0.0);
+    }
+    let mean_baseline = sum_baseline / count;
+    let mean_frame = sum_frame / count;
+    let variance = sum_baseline_sq / count - mean_baseline * mean_baseline;
+    if variance <= MIN_ILLUMINATION_VARIANCE {
+        return (1.0, mean_frame - mean_baseline);
+    }
+    let covariance = sum_cross / count - mean_baseline * mean_frame;
+    let gain = (covariance / variance).clamp(0.0, MAX_ILLUMINATION_GAIN);
+    (gain, mean_frame - gain * mean_baseline)
 }
 
 fn build_mask_map(settings: &MotionSettings) -> Vec<bool> {
@@ -443,6 +537,49 @@ mod tests {
         }
     }
 
+    fn checker_frame(width: u32, height: u32, low: u8, high: u8) -> GrayFrame {
+        let mut frame = GrayFrame::solid(width, height, low);
+        for y in 0..ANALYSIS_HEIGHT {
+            for x in 0..ANALYSIS_WIDTH {
+                if (x + y) % 2 == 0 {
+                    frame.pixels[y * ANALYSIS_WIDTH + x] = high;
+                }
+            }
+        }
+        frame
+    }
+
+    fn textured_frame(width: u32, height: u32) -> GrayFrame {
+        let mut frame = GrayFrame::solid(width, height, 0);
+        for y in 0..ANALYSIS_HEIGHT {
+            for x in 0..ANALYSIS_WIDTH {
+                let mut value = 80 + ((x * 7 + y * 11) % 90) as u8;
+                if x >= 44 && y < 14 {
+                    value = 170;
+                }
+                if x < 16 && y >= 22 {
+                    value = 40;
+                }
+                frame.pixels[y * ANALYSIS_WIDTH + x] = value;
+            }
+        }
+        frame
+    }
+
+    fn scaled_frame(base: &GrayFrame, gain: f64, offset: f64) -> GrayFrame {
+        let mut frame = base.clone();
+        for pixel in &mut frame.pixels {
+            *pixel = (f64::from(*pixel) * gain + offset).clamp(0.0, 255.0) as u8;
+        }
+        frame
+    }
+
+    fn moving_frame(x0: usize, y0: usize) -> GrayFrame {
+        let mut frame = GrayFrame::solid(64, 36, 0);
+        fill_region(&mut frame, x0, y0, x0 + 10, y0 + 8, 200);
+        frame
+    }
+
     #[test]
     fn first_frame_is_baseline_and_identical_frame_has_no_motion() {
         let mut detector = MotionDetector::new(&settings());
@@ -457,10 +594,20 @@ mod tests {
     }
 
     #[test]
-    fn whole_frame_change_triggers_motion_with_full_bbox() {
+    fn uniform_global_brightness_change_is_ignored() {
         let mut detector = MotionDetector::new(&settings());
         detector.evaluate(&GrayFrame::solid(64, 36, 50));
         let result = detector.evaluate(&GrayFrame::solid(64, 36, 150));
+        assert!(!result.motion);
+        assert_eq!(result.changed_percent, 0.0);
+        assert!(result.bbox.is_none());
+    }
+
+    #[test]
+    fn whole_frame_pattern_change_triggers_motion_with_full_bbox() {
+        let mut detector = MotionDetector::new(&settings());
+        detector.evaluate(&GrayFrame::solid(64, 36, 50));
+        let result = detector.evaluate(&checker_frame(64, 36, 50, 200));
         assert!(result.motion);
         assert_eq!(result.motion_frames, 1);
         assert!((result.changed_percent - 100.0).abs() < 1e-9);
@@ -473,6 +620,117 @@ mod tests {
                 height: 36
             })
         );
+    }
+
+    #[test]
+    fn auto_gain_exposure_ramps_and_flicker_are_normalized() {
+        let mut detector = MotionDetector::new(&settings());
+        let base = textured_frame(64, 36);
+        detector.evaluate(&base);
+        for (gain, offset) in [
+            (1.2, 0.0),
+            (1.0, 20.0),
+            (1.2, 15.0),
+            (0.8, 0.0),
+            (0.65, 0.0),
+        ] {
+            let frame = scaled_frame(&base, gain, offset);
+            let result = detector.evaluate(&frame);
+            assert!(!result.motion, "gain {gain} offset {offset} triggered");
+            assert_eq!(result.changed_percent, 0.0);
+        }
+        let bright = scaled_frame(&base, 1.25, 10.0);
+        let dark = scaled_frame(&base, 0.8, -5.0);
+        let mut flicker = MotionDetector::new(&settings());
+        flicker.evaluate(&base);
+        for frame in [&bright, &dark, &bright, &dark] {
+            let result = flicker.evaluate(frame);
+            assert!(!result.motion);
+            assert_eq!(result.changed_percent, 0.0);
+        }
+    }
+
+    #[test]
+    fn compression_noise_below_pixel_threshold_is_ignored() {
+        let mut detector = MotionDetector::new(&settings());
+        let base = textured_frame(64, 36);
+        detector.evaluate(&base);
+        let mut noisy = base.clone();
+        for (index, pixel) in noisy.pixels.iter_mut().enumerate() {
+            let delta = (index % 9) as i32 - 4;
+            *pixel = (i32::from(*pixel) + delta).clamp(0, 255) as u8;
+        }
+        let result = detector.evaluate(&noisy);
+        assert!(!result.motion);
+        assert_eq!(result.changed_percent, 0.0);
+    }
+
+    #[test]
+    fn genuine_small_object_motion_triggers_with_bbox() {
+        let mut config = settings();
+        config.threshold_percent = 0.5;
+        let mut detector = MotionDetector::new(&config);
+        let base = textured_frame(64, 36);
+        detector.evaluate(&base);
+        let mut frame = base.clone();
+        fill_region(&mut frame, 30, 12, 36, 18, 255);
+        let result = detector.evaluate(&frame);
+        assert!(result.motion);
+        assert_eq!(result.motion_frames, 1);
+        assert!((result.changed_percent - (36.0 / ANALYSIS_PIXELS as f64 * 100.0)).abs() < 0.01);
+        assert_eq!(
+            result.bbox,
+            Some(MotionBbox {
+                x: 30,
+                y: 12,
+                width: 6,
+                height: 6
+            })
+        );
+    }
+
+    #[test]
+    fn persistent_scene_change_rebaselines_after_stable_frames() {
+        let mut config = settings();
+        config.threshold_percent = 1.0;
+        let mut detector = MotionDetector::new(&config);
+        let base = textured_frame(64, 36);
+        detector.evaluate(&base);
+        let mut shifted = base.clone();
+        fill_region(&mut shifted, 10, 8, 26, 20, 250);
+        let first = detector.evaluate(&shifted);
+        assert!(first.motion);
+        assert_eq!(first.motion_frames, 1);
+        let second = detector.evaluate(&shifted);
+        assert!(second.motion);
+        assert_eq!(second.motion_frames, 2);
+        let third = detector.evaluate(&shifted);
+        assert!(!third.motion);
+        assert_eq!(third.motion_frames, 0);
+        assert!(third.changed_percent > 1.0);
+        let settled = detector.evaluate(&shifted);
+        assert!(!settled.motion);
+        assert_eq!(settled.changed_percent, 0.0);
+    }
+
+    #[test]
+    fn moving_scene_is_not_rebaselined() {
+        let mut config = settings();
+        config.threshold_percent = 1.0;
+        let mut detector = MotionDetector::new(&config);
+        let base = textured_frame(64, 36);
+        detector.evaluate(&base);
+        let mut first = base.clone();
+        fill_region(&mut first, 10, 8, 26, 20, 250);
+        let mut second = base.clone();
+        fill_region(&mut second, 12, 8, 28, 20, 250);
+        assert!(detector.evaluate(&first).motion);
+        let result = detector.evaluate(&second);
+        assert!(result.motion);
+        assert_eq!(result.motion_frames, 2);
+        let result = detector.evaluate(&first);
+        assert!(result.motion);
+        assert_eq!(result.motion_frames, 3);
     }
 
     #[test]
@@ -574,11 +832,12 @@ mod tests {
         config.threshold_maximum = 20;
         let mut detector = MotionDetector::new(&config);
         detector.evaluate(&GrayFrame::solid(64, 36, 0));
-        let suppressed = detector.evaluate(&GrayFrame::solid(64, 36, 255));
+        let flash = checker_frame(64, 36, 0, 255);
+        let suppressed = detector.evaluate(&flash);
         assert!(!suppressed.motion);
         assert!(suppressed.suppressed);
         assert!((suppressed.changed_percent - 100.0).abs() < 1e-9);
-        let after_reset = detector.evaluate(&GrayFrame::solid(64, 36, 255));
+        let after_reset = detector.evaluate(&flash);
         assert!(!after_reset.motion);
         assert!(!after_reset.suppressed);
         assert_eq!(after_reset.changed_percent, 0.0);
@@ -588,10 +847,9 @@ mod tests {
     fn motion_frames_counter_tracks_consecutive_frames() {
         let mut detector = MotionDetector::new(&settings());
         detector.evaluate(&GrayFrame::solid(64, 36, 0));
-        let moving = GrayFrame::solid(64, 36, 200);
-        assert_eq!(detector.evaluate(&moving).motion_frames, 1);
-        assert_eq!(detector.evaluate(&moving).motion_frames, 2);
-        assert_eq!(detector.evaluate(&moving).motion_frames, 3);
+        assert_eq!(detector.evaluate(&moving_frame(10, 10)).motion_frames, 1);
+        assert_eq!(detector.evaluate(&moving_frame(12, 10)).motion_frames, 2);
+        assert_eq!(detector.evaluate(&moving_frame(14, 10)).motion_frames, 3);
         let still = detector.evaluate(&GrayFrame::solid(64, 36, 0));
         assert!(!still.motion);
         assert_eq!(still.motion_frames, 0);
@@ -605,7 +863,9 @@ mod tests {
         config.threshold_maximum = 100;
         let mut detector = MotionDetector::new(&config);
         detector.evaluate(&GrayFrame::solid(64, 36, 0));
-        assert!(detector.evaluate(&GrayFrame::solid(64, 36, 200)).motion);
+        let mut frame = GrayFrame::solid(64, 36, 0);
+        fill_region(&mut frame, 10, 10, 30, 24, 200);
+        assert!(detector.evaluate(&frame).motion);
         assert!(detector.tuned_threshold < 10.0);
         assert!((detector.tuned_threshold - 9.5).abs() < 1e-9);
         for _ in 0..200 {
@@ -613,6 +873,19 @@ mod tests {
         }
         assert!(detector.tuned_threshold > 9.5);
         assert!(detector.tuned_threshold <= 10.0);
+    }
+
+    #[test]
+    fn threshold_tune_does_not_collapse_below_half_configured_threshold() {
+        let mut config = settings();
+        config.threshold_tune = true;
+        config.threshold_percent = 10.0;
+        config.threshold_maximum = 100;
+        let mut detector = MotionDetector::new(&config);
+        for _ in 0..500 {
+            detector.update_tuning(true, 100);
+        }
+        assert!((detector.tuned_threshold - 5.0).abs() < 1e-9);
     }
 
     #[test]
@@ -645,6 +918,25 @@ mod tests {
         );
         let result = detector.evaluate(&third);
         assert_eq!(result.changed_percent, 0.0);
+        assert_eq!(detector.tuned_noise, 0);
+    }
+
+    #[test]
+    fn noise_tune_recovers_and_respects_ceiling() {
+        let mut config = settings();
+        config.noise_tune = true;
+        config.noise_level = 5;
+        config.pixel_diff_threshold = 25;
+        config.threshold_percent = 100.0;
+        let mut detector = MotionDetector::new(&config);
+        for _ in 0..200 {
+            detector.update_tuning(false, 10);
+        }
+        assert_eq!(detector.tuned_noise, 5 + MAX_TUNED_NOISE_OFFSET);
+        for _ in 0..200 {
+            detector.update_tuning(false, 0);
+        }
+        assert_eq!(detector.tuned_noise, 5);
     }
 
     #[test]

@@ -790,7 +790,7 @@ mod tests {
     use hub_core::{MotionSettings, PictureMode, PicturesSettings};
 
     const JPEG_A: &[u8] = include_bytes!("../tests/fixtures/frame_a.jpg");
-    const JPEG_B: &[u8] = include_bytes!("../tests/fixtures/frame_b.jpg");
+    const JPEG_PATTERN: &[u8] = include_bytes!("../tests/fixtures/frame_pattern.jpg");
 
     #[derive(Default)]
     struct FakeCapture {
@@ -978,7 +978,7 @@ mod tests {
     async fn loop_records_motion_event_and_publishes_state() {
         let source = Arc::new(FakeCapture::new(vec![
             JPEG_A.to_vec(),
-            JPEG_B.to_vec(),
+            JPEG_PATTERN.to_vec(),
             JPEG_A.to_vec(),
         ]));
         let store = Arc::new(FakeStore::default());

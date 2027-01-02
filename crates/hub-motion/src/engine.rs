@@ -437,6 +437,7 @@ pub(crate) fn format_timestamp(now: DateTime<Utc>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::types::ANALYSIS_WIDTH;
     use hub_core::{
         CameraConfig, MotionSettings, PicturesSettings, ScheduleDays, ScheduleSettings,
     };
@@ -475,6 +476,16 @@ mod tests {
         GrayFrame::solid(64, 36, value)
     }
 
+    fn moving_frame(x0: usize) -> GrayFrame {
+        let mut frame = GrayFrame::solid(64, 36, 0);
+        for y in 0..8 {
+            for x in x0..x0 + 10 {
+                frame.pixels[y * ANALYSIS_WIDTH + x] = 200;
+            }
+        }
+        frame
+    }
+
     #[test]
     fn event_starts_after_minimum_frames_and_gap_ends_it() {
         let mut config = base_config(PictureMode::Manual);
@@ -487,13 +498,28 @@ mod tests {
         assert!(!first.start_event);
         assert_eq!(first.metadata.changed_percent, 0.0);
 
-        let second = core.process_frame(&jpeg, &frame(200), utc(), t0 + Duration::from_millis(100));
+        let second = core.process_frame(
+            &jpeg,
+            &moving_frame(4),
+            utc(),
+            t0 + Duration::from_millis(100),
+        );
         assert!(second.metadata.changed_percent > 0.0);
         assert!(!second.start_event);
-        let third = core.process_frame(&jpeg, &frame(200), utc(), t0 + Duration::from_millis(200));
+        let third = core.process_frame(
+            &jpeg,
+            &moving_frame(6),
+            utc(),
+            t0 + Duration::from_millis(200),
+        );
         assert!(third.metadata.changed_percent > 0.0);
         assert!(!third.start_event);
-        let fourth = core.process_frame(&jpeg, &frame(200), utc(), t0 + Duration::from_millis(300));
+        let fourth = core.process_frame(
+            &jpeg,
+            &moving_frame(8),
+            utc(),
+            t0 + Duration::from_millis(300),
+        );
         assert!(fourth.start_event);
         assert!(core.has_active_event());
         core.assign_event_id(7);
@@ -530,23 +556,25 @@ mod tests {
         let jpeg = Bytes::from_static(&[0xFF, 0xD8, 0xFF, 0xD9]);
         let t0 = Instant::now();
         core.process_frame(&jpeg, &frame(0), utc(), t0);
-        let start = core.process_frame(&jpeg, &frame(200), utc(), t0 + Duration::from_secs(1));
+        let start = core.process_frame(&jpeg, &moving_frame(4), utc(), t0 + Duration::from_secs(1));
         assert!(start.start_event);
         assert_eq!(start.snapshots, vec![SnapshotReason::MotionTriggered]);
         core.assign_event_id(1);
-        let blocked = core.process_frame(&jpeg, &frame(200), utc(), t0 + Duration::from_secs(3));
+        let blocked =
+            core.process_frame(&jpeg, &moving_frame(6), utc(), t0 + Duration::from_secs(3));
         assert!(blocked.snapshots.is_empty());
-        let allowed = core.process_frame(&jpeg, &frame(200), utc(), t0 + Duration::from_secs(6));
+        let allowed =
+            core.process_frame(&jpeg, &moving_frame(8), utc(), t0 + Duration::from_secs(6));
         assert_eq!(allowed.snapshots, vec![SnapshotReason::MotionTriggered]);
 
         let mut one_config = base_config(PictureMode::MotionTriggeredOne);
         one_config.motion.min_interval_seconds = 0;
         let mut one = CameraCore::new(one_config, Tz::UTC);
         one.process_frame(&jpeg, &frame(0), utc(), t0);
-        let first = one.process_frame(&jpeg, &frame(200), utc(), t0 + Duration::from_secs(1));
+        let first = one.process_frame(&jpeg, &moving_frame(4), utc(), t0 + Duration::from_secs(1));
         assert_eq!(first.snapshots, vec![SnapshotReason::MotionTriggeredOne]);
         one.assign_event_id(2);
-        let second = one.process_frame(&jpeg, &frame(200), utc(), t0 + Duration::from_secs(2));
+        let second = one.process_frame(&jpeg, &moving_frame(6), utc(), t0 + Duration::from_secs(2));
         assert!(second.snapshots.is_empty());
     }
 
@@ -594,7 +622,7 @@ mod tests {
         core.process_frame(&jpeg, &frame(0), utc(), t0 + Duration::from_secs(1));
         core.process_frame(&jpeg, &frame(0), utc(), t0 + Duration::from_secs(2));
         assert_eq!(core.pre_buffer.len(), 2);
-        let start = core.process_frame(&jpeg, &frame(200), utc(), t0 + Duration::from_secs(3));
+        let start = core.process_frame(&jpeg, &moving_frame(4), utc(), t0 + Duration::from_secs(3));
         assert!(start.start_event);
         assert_eq!(start.pre_capture.len(), 2);
         assert!(core.pre_buffer.is_empty());
@@ -609,6 +637,31 @@ mod tests {
         let end = core.housekeeping(utc(), t0 + Duration::from_secs(20));
         let end = end.expect("gap ends event");
         assert_eq!(end.post_capture.len(), 2);
+    }
+
+    #[test]
+    fn persistent_scene_change_rebaselines_and_event_ends_after_gap() {
+        let mut config = base_config(PictureMode::Manual);
+        config.motion.event_gap_seconds = 10;
+        let mut core = CameraCore::new(config, Tz::UTC);
+        let jpeg = Bytes::from_static(&[0xFF, 0xD8, 0xFF, 0xD9]);
+        let t0 = Instant::now();
+        core.process_frame(&jpeg, &frame(0), utc(), t0);
+        let moved = moving_frame(4);
+        let start = core.process_frame(&jpeg, &moved, utc(), t0 + Duration::from_secs(1));
+        assert!(start.start_event);
+        core.assign_event_id(11);
+        let quiet_stable = core.process_frame(&jpeg, &moved, utc(), t0 + Duration::from_secs(2));
+        assert!(quiet_stable.metadata.changed_percent > 0.0);
+        let settled = core.process_frame(&jpeg, &moved, utc(), t0 + Duration::from_secs(3));
+        assert_eq!(settled.motion_frame_event_id, None);
+        let still = core.process_frame(&jpeg, &moved, utc(), t0 + Duration::from_secs(4));
+        assert_eq!(still.metadata.changed_percent, 0.0);
+        let end = core
+            .housekeeping(utc(), t0 + Duration::from_secs(12))
+            .expect("gap elapsed should end event");
+        assert_eq!(end.event_id, Some(11));
+        assert!(!core.has_active_event());
     }
 
     #[test]

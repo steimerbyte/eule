@@ -18,7 +18,10 @@ the v1 Eule scope. The scanned MotionEye tree also contains tests and
 
 > **Detection engine note**: Eule's motion detector is a **simple
 > frame-diff adaptation** (threshold percent, pixel diff threshold, noise level,
-> tune flags, static grid mask, rate limits). It is **not** the C `motion`
+> tune flags, static grid mask, rate limits). The diff is normalized for global
+> luminance gain/offset changes, and a continuous motion state re-baselines
+> after two consecutive stable frames so persistent lighting or exposure
+> changes do not keep motion active indefinitely. It is **not** the C `motion`
 > daemon. Motion-daemon-specific tuning parity (daemon options, webcontrol,
 > config files, relay events) is not claimed and is listed as excluded below.
 
@@ -103,10 +106,10 @@ the v1 Eule scope. The scanned MotionEye tree also contains tests and
 | Capability (MotionEye scan) | Status | v1 mapping / rationale |
 |---|---|---|
 | Motion detection master switch (`@motion_detection`) and pause/resume (`detectionpause`, `detectionstart`) | Implemented | `motion.enabled` + built-in `pause`/`resume` actions; `CameraState.paused` |
-| Frame-change threshold (`frame_change_threshold` → pixel count `threshold`, percent UI) | Adapted | `motion.threshold_percent` (percent of grid/changed pixels) and `motion.pixel_diff_threshold` (per-pixel luminance diff 0..=255) |
+| Frame-change threshold (`frame_change_threshold` → pixel count `threshold`, percent UI) | Adapted | `motion.threshold_percent` (percent of grid/changed pixels) and `motion.pixel_diff_threshold` (per-pixel residual luminance diff 0..=255 after global gain/offset normalization) |
 | Threshold maximum (`threshold_maximum`, `max_frame_change_threshold`) | Implemented | `motion.threshold_maximum` (0..=100) |
-| Auto threshold tuning (`threshold_tune`, `auto_threshold_tuning`) | Implemented | `motion.threshold_tune` flag in the adapted diff engine |
-| Noise level / auto noise detection (`noise_level`, `noise_tune`, `auto_noise_detect`) | Adapted | `motion.noise_level` (0..=255) and `motion.noise_tune`; adapted algorithm, not Motion's noise model |
+| Auto threshold tuning (`threshold_tune`, `auto_threshold_tuning`) | Adapted | `motion.threshold_tune` flag in the adapted diff engine; tuned threshold stays between half the configured threshold and `threshold_maximum` |
+| Noise level / auto noise detection (`noise_level`, `noise_tune`, `auto_noise_detect`) | Adapted | `motion.noise_level` (0..=255) and `motion.noise_tune` (adaptive noise floor capped at +64 above `noise_level` and decaying on quiet frames); adapted algorithm, not Motion's noise model |
 | Light switch detection (`lightswitch_percent`, `light_switch_detect`) | Adapted | `motion.light_switch_percent` (0..=100); adapted simple-diff compensation |
 | Despeckle filter (`despeckle_filter`, `EedDl`) | Adapted | `motion.despeckle` boolean (filter chain simplified) |
 | Minimum motion frames (`minimum_motion_frames`) | Implemented | `motion.minimum_motion_frames` (1..=100) |
