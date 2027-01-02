@@ -662,7 +662,13 @@ async fn sync_runs_background_detection_invalidates_on_change_and_clears_on_remo
 
     let (disabled_port, disabled_captured, disabled_server) =
         spawn_mock_onvif(MockBehavior::default()).await;
-    let mut disabled_ptz = onvif_camera(21, disabled_port);
+    let mut disabled_ptz = CameraConfig {
+        id: 21,
+        name: "Disabled PTZ".to_owned(),
+        camera_type: CameraType::Netcam,
+        source_url: "rtsp://127.0.0.1:1/live".to_owned(),
+        ..CameraConfig::default()
+    };
     disabled_ptz.ptz.enabled = false;
     let mut disabled_camera = onvif_camera(22, disabled_port);
     disabled_camera.enabled = false;

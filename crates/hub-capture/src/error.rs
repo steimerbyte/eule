@@ -52,6 +52,18 @@ pub enum CaptureError {
     /// A PTZ upstream request or control failed.
     #[error("PTZ request failed: {0}")]
     PtzFailed(String),
+    /// The requested voice output is not available.
+    #[error("voice unavailable: {0}")]
+    VoiceUnavailable(String),
+    /// The requested voice output is not supported in v1.
+    #[error("voice unsupported: {0}")]
+    VoiceUnsupported(String),
+    /// Another voice talker is already active.
+    #[error("voice busy: {0}")]
+    VoiceBusy(String),
+    /// Voice playback failed.
+    #[error("voice failed: {0}")]
+    VoiceFailed(String),
     /// Filesystem or process I/O failed.
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),

@@ -26,6 +26,7 @@ use crate::types::{CaptureConfig, MotionStateUpdate, TestResult};
 use crate::ustreamer::{
     discover_devices as discover_v4l2, local_port, parse_v4l2_formats, run_local_supervisor,
 };
+use crate::voice::VoiceStore;
 
 const STDERR_LIMIT: usize = 300;
 
@@ -43,6 +44,7 @@ pub(crate) struct CaptureManagerInner {
     drawtext: OnceCell<bool>,
     limits: CaptureLimits,
     pub(crate) ptz: PtzStore,
+    pub(crate) voice: Arc<VoiceStore>,
 }
 
 struct CameraEntry {
@@ -67,6 +69,9 @@ impl CaptureManager {
         if config.v4l2_ctl_bin.as_os_str().is_empty() {
             config.v4l2_ctl_bin = PathBuf::from("v4l2-ctl");
         }
+        if config.pactl_bin.as_os_str().is_empty() {
+            config.pactl_bin = PathBuf::from("/usr/bin/pactl");
+        }
         let client = reqwest::Client::builder()
             .no_proxy()
             .user_agent(concat!("camera-hub/", env!("CARGO_PKG_VERSION")))
@@ -84,6 +89,7 @@ impl CaptureManager {
                 drawtext: OnceCell::new(),
                 limits: CaptureLimits::new(),
                 ptz: PtzStore::new(),
+                voice: Arc::new(VoiceStore::new()),
             }),
         })
     }
@@ -118,6 +124,7 @@ impl CaptureManager {
         }
         self.stop_entries(stopped).await;
         self.refresh_removed_ptz(&removed_ids, &desired).await;
+        self.refresh_removed_voice(&removed_ids, &desired).await;
         let mut new_entries = Vec::new();
         for config in desired.values() {
             if keep_ids.contains(&config.id) {
@@ -140,6 +147,7 @@ impl CaptureManager {
         for config in desired.values() {
             if !keep_ids.contains(&config.id) {
                 self.apply_ptz_config(config).await;
+                self.apply_voice_config(config).await;
             }
         }
         Ok(())
@@ -170,6 +178,7 @@ impl CaptureManager {
             self.stop_entries(vec![entry]).await;
         }
         self.invalidate_ptz(config.id).await;
+        self.apply_voice_config(&config).await;
         if !config.enabled {
             self.apply_ptz_config(&config).await;
             return Ok(());
@@ -192,6 +201,7 @@ impl CaptureManager {
             self.stop_entries(vec![entry]).await;
         }
         self.remove_ptz_camera(camera_id).await;
+        self.remove_voice_camera(camera_id).await;
         Ok(())
     }
 
@@ -208,6 +218,11 @@ impl CaptureManager {
             .collect();
         self.stop_entries(entries).await;
         self.clear_ptz().await;
+        self.clear_voice().await;
+    }
+
+    pub(crate) async fn camera_known(&self, camera_id: u64) -> bool {
+        self.inner.cameras.lock().await.contains_key(&camera_id)
     }
 
     /// Returns the merged capture/motion state for a camera (offline default if unknown).
@@ -218,6 +233,7 @@ impl CaptureManager {
             None => CameraState::default(),
         };
         state.ptz = self.ptz_state(camera_id).await;
+        state.voice = self.voice_state(camera_id).await;
         state
     }
 

@@ -27,6 +27,8 @@ pub struct CaptureConfig {
     pub ffmpeg_bin: PathBuf,
     /// v4l2-ctl binary used for device discovery and local source tests.
     pub v4l2_ctl_bin: PathBuf,
+    /// pactl binary used for system speaker detection and sink discovery.
+    pub pactl_bin: PathBuf,
     /// Port base; camera `id` listens on `127.0.0.1:(port_base + id)`.
     pub port_base: u16,
     /// Maximum wait for ustreamer `/state` readiness after spawn.
@@ -56,6 +58,7 @@ impl Default for CaptureConfig {
             ustreamer_bin: PathBuf::new(),
             ffmpeg_bin: PathBuf::from("ffmpeg"),
             v4l2_ctl_bin: PathBuf::from("v4l2-ctl"),
+            pactl_bin: PathBuf::from("/usr/bin/pactl"),
             port_base: 19_000,
             readiness_timeout: Duration::from_secs(10),
             snapshot_timeout: Duration::from_secs(10),

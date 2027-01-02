@@ -375,7 +375,8 @@ async fn write_overlay_contents(file: &mut tokio::fs::File, text: &str) -> std::
         file.set_permissions(std::fs::Permissions::from_mode(0o600))
             .await?;
     }
-    file.write_all(text.as_bytes()).await
+    file.write_all(text.as_bytes()).await?;
+    file.flush().await
 }
 
 enum Side {

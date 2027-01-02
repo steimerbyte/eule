@@ -65,6 +65,7 @@ impl CameraShared {
             last_motion_at: state.motion.last_motion_at,
             last_error: state.capture_error.or(state.motion.last_error),
             ptz: PtzCapability::default(),
+            voice: None,
         }
     }
 }
