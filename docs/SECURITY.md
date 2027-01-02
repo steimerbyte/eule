@@ -65,7 +65,22 @@ tree nor in published git history.
   private key is never logged). The listener uses rustls (ring provider,
   TLS 1.2/1.3), ALPN `http/1.1`, and a 10 s handshake timeout; existing
   `ConnectInfo<SocketAddr>` peer extraction (login rate limiting) works for
-  plain and TLS connections. When built-in TLS is enabled, session cookies
+  plain and TLS connections. On the TLS listener, the accept path sniff-peeks
+  the first byte with a 5 s timeout: only a TLS ClientHello byte (`0x16`) goes
+  to rustls; plaintext HTTP is handled directly on the raw TCP stream, and
+  non-HTTP garbage is closed without emitting a TLS alert. Plaintext HTTP
+  handlers are bounded: at most 8 KiB / 2 s for the request head until
+  `\r\n\r\n`, strict request-line validation (`METHOD SP origin-form-target SP
+  HTTP/1.x`, target starts with `/`, visible ASCII only, at most 2 KiB,
+  CR/LF/control/whitespace rejected), minimal `400 Bad Request` on malformed or
+  oversized input, and at most 16 concurrent plaintext tasks (excess dropped;
+  2 s response write timeout). Valid requests get `308 Permanent Redirect` to
+  `https://<local-addr><target>` derived from `stream.local_addr()` (IPv4 or
+  bracketed IPv6, path and query preserved); the `Host` header is ignored, so
+  the redirect cannot become an open redirect or header injection. Plaintext
+  responses contain only redirect/error headers and `Content-Length: 0` — no
+  cookies, application data, request bodies or targets are logged or served.
+  Port 80 is not served. When built-in TLS is enabled, session cookies
   always carry `Secure`, responses include
   `Strict-Transport-Security: max-age=31536000` (no `includeSubDomains`), and
   the voice WebSocket requires an `https://` Origin. Behind a trusted reverse

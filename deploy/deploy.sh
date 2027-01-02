@@ -615,7 +615,7 @@ esac
 
 echo "cutover complete: camera-hub over HTTPS on :8080, release $(readlink -f "$BASE/current")"
 echo "Initial setup: cat $BASE/setup-token  (do not paste into logs) and open https://@PUBLIC_HOST@:8080/setup"
-echo "TLS: CA certificate $BASE/tls/ca.crt (copy to clients and trust it; old http:// URLs now fail)."
+echo "TLS: CA certificate $BASE/tls/ca.crt (copy to clients and trust it; old http:// URLs now redirect to https://)."
 echo "Verify live view/snapshot/stream in the UI after setup completes."
 REMOTE
 )

@@ -1158,10 +1158,13 @@ require cameras to be online).
   `includeSubDomains`), and the voice WebSocket requires an `https://` Origin.
   Keep `setup-token` at mode `0600`; never log its value.
 - **Built-in TLS**: `CAMERA_HUB_TLS_CERT` and `CAMERA_HUB_TLS_KEY` are PEM file
-  paths. Both set → TLS-only HTTPS is served on `CAMERA_HUB_BIND`; both unset
-  → plain HTTP as before; only one set or unreadable/invalid PEM fails startup
-  fast without logging the key. ALPN advertises `http/1.1`; TLS handshakes have
-  a 10 s timeout. Browser microphone capture (`getUserMedia`) requires a
+  paths. Both set → HTTPS is served on `CAMERA_HUB_BIND`; plaintext HTTP on the
+  same port receives a bounded `308` redirect to the matching `https://` URL
+  (`Host` ignored, `local_addr` used; malformed/oversized `400`, garbage
+  closed) without cookies or application data; both unset → plain HTTP as
+  before; only one set or unreadable/invalid PEM fails startup fast without
+  logging the key. ALPN advertises `http/1.1`; TLS handshakes have a 10 s
+  timeout. Browser microphone capture (`getUserMedia`) requires a
   secure context (`https://` or `localhost`), so remote push-to-talk requires
   TLS either built-in or via a trusted reverse proxy.
 - **Security headers**: `Permissions-Policy: camera=(),

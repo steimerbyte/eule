@@ -3,12 +3,13 @@
 # user's $HOME and adds a temporary 8081 bind drop-in) and promote with
 # deploy/deploy.sh cutover (removes the drop-in, binds 8080).
 #
-# TLS: CAMERA_HUB_TLS_CERT and CAMERA_HUB_TLS_KEY enable built-in TLS-only
-# HTTPS on CAMERA_HUB_BIND (same port; production 8080, stage 8081). Both
-# files are generated under ~/.local/share/camera-hub/tls/ by deploy.sh before
-# the unit is started; the server fails fast if either is missing/unreadable
-# and never falls back to plaintext HTTP when TLS is configured. While TLS is
-# active the server forces Secure cookies and HSTS.
+# TLS: CAMERA_HUB_TLS_CERT and CAMERA_HUB_TLS_KEY enable built-in HTTPS on
+# CAMERA_HUB_BIND (same port; production 8080, stage 8081); plaintext HTTP on
+# that port gets a bounded 308 redirect to https:// and never application data
+# or cookies. Both files are generated under ~/.local/share/camera-hub/tls/ by
+# deploy.sh before the unit is started; the server fails fast if either is
+# missing/unreadable. While TLS is active the server forces Secure cookies and
+# HSTS.
 #
 # Audio output: the hub runs ffmpeg with `-f pulse` and discovers the default
 # sink via pactl. XDG_RUNTIME_DIR is inherited from the systemd user manager

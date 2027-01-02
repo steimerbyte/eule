@@ -81,7 +81,7 @@ needed:
 | `CAMERA_HUB_DATA_DIR` | `$HOME/.local/share/camera-hub/data` | SQLite DB, media, logs |
 | `CAMERA_HUB_WEB_DIR` | `$HOME/.local/share/camera-hub/current/web` | Static SPA directory |
 | `CAMERA_HUB_SETUP_TOKEN_PATH` | `$HOME/.local/share/camera-hub/setup-token` | First-run token file (mode `0600`) |
-| `CAMERA_HUB_TLS_CERT` | (unset) | PEM certificate path; with `CAMERA_HUB_TLS_KEY` serves TLS-only HTTPS on `CAMERA_HUB_BIND` (deployed unit sets `tls/server.crt`) |
+| `CAMERA_HUB_TLS_CERT` | (unset) | PEM certificate path; with `CAMERA_HUB_TLS_KEY` serves HTTPS on `CAMERA_HUB_BIND` and `308`-redirects plaintext HTTP on that port (deployed unit sets `tls/server.crt`) |
 | `CAMERA_HUB_TLS_KEY` | (unset) | PEM private key paired with `CAMERA_HUB_TLS_CERT`; startup fails fast if either file is missing/unreadable |
 | `CAMERA_HUB_USTREAMER_BIN` | `$HOME/.local/bin/ustreamer` | ustreamer binary |
 | `CAMERA_HUB_FFMPEG_BIN` | `/usr/bin/ffmpeg` | ffmpeg binary |
