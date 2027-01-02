@@ -279,13 +279,6 @@ script_stage_prepare() {
   cat <<'REMOTE'
 set -euo pipefail
 BASE=$HOME/.local/share/camera-hub
-# Refuse to stage over a live cutover deployment: updating current/restarting
-# the unit would disrupt production on :8080.
-if systemctl --user is-active --quiet camera-hub.service \
-   && ! systemctl --user is-active --quiet ustreamer-camera.service; then
-  echo "ERROR: camera-hub is active while legacy ustreamer-camera.service is inactive; looks live. Refusing stage." >&2
-  exit 1
-fi
 umask 022
 mkdir -p "$BASE/releases" "$BASE/data" "$BASE/.incoming"
 chmod 0700 "$BASE/.incoming"
@@ -310,8 +303,7 @@ UNIT_SRC="$INCOMING/camera-hub.service"
 
 if systemctl --user is-active --quiet camera-hub.service \
    && ! systemctl --user is-active --quiet ustreamer-camera.service; then
-  echo "ERROR: camera-hub is active without legacy ustreamer-camera; looks live. Refusing stage." >&2
-  exit 1
+  echo "note: post-cutover camera-hub is live on :8080; staging upgrade on :8081 stops it briefly."
 fi
 for f in "$ARCHIVE" "$UNIT_SRC"; do
   if [[ ! -f "$f" ]]; then
@@ -444,16 +436,22 @@ if systemctl --user is-active --quiet camera-hub.service; then
   hub_active=1
 fi
 
+upgrade_existing_hub=0
 if [[ "$old_camera_active" -eq 0 ]]; then
   if [[ "$hub_active" -eq 1 ]] && probe_hub_health 8080; then
     echo "camera-hub is already live and healthy on port 8080; nothing to cut over."
     exit 0
   fi
-  echo "ERROR: legacy ustreamer-camera.service is inactive and camera-hub is not healthy on :8080; inspect with deploy/deploy.sh status or rollback." >&2
-  exit 1
+  if [[ "$hub_active" -eq 1 ]] && probe_hub_health 8081; then
+    upgrade_existing_hub=1
+    echo "detected post-cutover hub upgrade: staged release is healthy on :8081; promoting to :8080."
+  else
+    echo "ERROR: legacy ustreamer-camera.service is inactive and camera-hub is neither healthy on :8080 nor staged on :8081; inspect with deploy/deploy.sh status or rollback." >&2
+    exit 1
+  fi
 fi
 
-# Require a healthy staged hub before touching the legacy stack.
+# Require a healthy staged hub before touching any running stack.
 if [[ "$hub_active" -eq 0 ]] || ! probe_hub_health 8081; then
   echo "ERROR: staged camera-hub is not healthy on https://127.0.0.1:8081/api/v1/health (HTTP fallback also failed); run stage first" >&2
   exit 1
@@ -479,6 +477,9 @@ for u in "${OLD_UNITS[@]}"; do
     cp -a "$UNIT_DIR/$u" "$BACKUP/units/$u"
   fi
 done
+if [[ "$upgrade_existing_hub" -eq 1 && -f "$UNIT_DIR/camera-hub.service" ]]; then
+  cp -a "$UNIT_DIR/camera-hub.service" "$BACKUP/units/camera-hub.service"
+fi
 {
   echo "timestamp=$TS"
   echo "release=$(readlink -f "$BASE/current" 2>/dev/null || true)"
@@ -541,7 +542,15 @@ if [[ "$port_free" -ne 1 ]]; then
   exit 1
 fi
 
-if pgrep -x ustreamer >/dev/null 2>&1; then
+ustreamer_gone=0
+for _ in $(seq 1 15); do
+  if ! pgrep -x ustreamer >/dev/null 2>&1; then
+    ustreamer_gone=1
+    break
+  fi
+  sleep 1
+done
+if [[ "$ustreamer_gone" -ne 1 ]]; then
   echo "ERROR: stray ustreamer processes remain after stopping hub and legacy units:" >&2
   pgrep -a -x ustreamer >&2 || true
   echo "Run deploy/deploy.sh rollback or inspect processes." >&2

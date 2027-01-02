@@ -19,7 +19,11 @@ hub serve **HTTPS only** on their single port (built-in TLS, local CA generated
 by `deploy.sh`); after cutover the old `http://<host>:8080/` bookmarks no longer
 work — use `https://<host>:8080/` and trust the local CA on client devices (see
 [TLS / HTTPS](#tls--https)). The browser microphone for voice push-to-talk
-requires a secure context, so HTTPS is mandatory for the voice feature.
+requires a secure context, so HTTPS is mandatory for the voice feature. On a
+host where the hub is already live post-cutover, `stage` + `cutover --confirm`
+also performs a rolling upgrade between releases: the live hub is briefly
+replaced by the staged `:8081` instance and then promoted back to `:8080`
+(legacy units stay inactive).
 
 ## Release layout on the deployment host
 
@@ -163,7 +167,14 @@ A missing `CAMERA_HUB_DEPLOY_HOST` is rejected with a clear error before any
 remote operation. No command prints the setup token, private keys or other
 secrets; only the public `ca.crt` path is printed.
 
-## Stage (non-destructive)
+## Stage
+
+On a first-time migration from the legacy stack, `stage` is non-destructive.
+On a post-cutover host (`camera-hub.service` active, `ustreamer-camera.service`
+inactive), `stage` is a rolling upgrade: it stops the live hub, swaps in the
+new release and TLS unit, starts the new release on `:8081` and health-checks
+it (the staged hub owns `/dev/video0` while the old hub is stopped). Finish the
+upgrade promptly with `cutover --confirm`, which promotes it back to `:8080`.
 
 `deploy/deploy.sh stage`:
 
@@ -188,7 +199,8 @@ secrets; only the public `ca.crt` path is printed.
 5. Extracts into `releases/.tmp-<sha>-$$`, verifies `sha256sum -c SHA256SUMS`,
    moves it to `releases/<sha>`, and atomically swaps `current` via
    `ln -sfn releases/<sha> current.next && mv -Tf current.next current`.
-   Before stopping any prior staged hub it verifies all four TLS files exist.
+   Before stopping any prior staged or live hub it verifies all four TLS files
+   exist.
 6. Installs `camera-hub.service` with `__HUB_HOME__` replaced by the remote
    `$HOME` (including `CAMERA_HUB_TLS_CERT`/`CAMERA_HUB_TLS_KEY`), writes the
    stage drop-in `camera-hub.service.d/10-stage-8081.conf` overriding
@@ -196,16 +208,18 @@ secrets; only the public `ca.crt` path is printed.
 7. Stops any previously running staged hub, checks port `8081` is free,
    starts `camera-hub.service`, waits up to 20 s for an HTTPS healthcheck on
    `https://127.0.0.1:8081/api/v1/health` (`curl -k`; plain-HTTP fallback is
-   only used for an older binary that ignores the TLS env vars), and confirms
-   the legacy units are still active.
+   only used for an older binary that ignores the TLS env vars), and reports
+   whether the legacy units are still active (first-time migration) or inactive
+   (rolling upgrade).
 8. Removes the uploaded incoming archive and unit copy.
 
-Safety guard: if `camera-hub.service` is active while
-`ustreamer-camera.service` is inactive, the deployment is considered live
-(post-cutover) and `stage` refuses to run so it cannot disrupt production on
-`:8080`.
+Rolling-upgrade downtime: when a post-cutover hub is already live, `stage`
+stops it and serves the staged release on `:8081` until `cutover --confirm`;
+the host has brief downtime during both commands. The previous release stays
+under `releases/`, and `cutover` records the `camera-hub.service` unit in its
+backup; `rollback` still restores only the legacy plain-HTTP stack.
 
-### Why the local camera is offline in stage
+### Why the local camera is offline in first-time stage
 
 The legacy `ustreamer-camera.service` still holds `/dev/video0` and port
 `8080`. The staged hub on `8081` is intentionally not allowed to take the
@@ -214,13 +228,17 @@ device away. Its API, auth/setup flow, UI and media endpoints are testable on
 `curl -k`), but the hub-managed local camera will log failures to open
 `/dev/video0` and stay offline; `/api/v1/cameras/{id}/snapshot` is unavailable
 until cutover. The legacy UI remains fully functional on plain-HTTP
-`http://${CAMERA_HUB_PUBLIC_HOST}:8080/`. `stage` never stops, disables, or
-reconfigures the `ustreamer-*` units.
+`http://${CAMERA_HUB_PUBLIC_HOST}:8080/`. During a first-time migration
+`stage` never stops, disables, or reconfigures the `ustreamer-*` units. During
+a rolling upgrade of a live hub, the staged instance owns `/dev/video0` because
+the previous hub was stopped.
 
 The unit is enabled during stage because the drop-in keeps it on `:8081`; if
-the host reboots before cutover, both stacks come up (legacy on `8080`, staged
-hub on `8081` with local camera offline). That is harmless but still staged;
-run `cutover --confirm` or `rollback` to leave the split state.
+the host reboots before cutover on a first-time migration, both stacks come up
+(legacy on `8080`, staged hub on `8081` with local camera offline). On a
+rolling upgrade, only the staged hub on `:8081` comes up until `cutover
+--confirm` promotes it to `:8080`. Run `cutover --confirm` (or `rollback` to
+return to the legacy stack) to leave the split state.
 
 ## Cutover
 
@@ -233,16 +251,19 @@ run `cutover --confirm` or `rollback` to leave the split state.
    `~/.config/systemd/user/camera-hub.service`; requires the unit to set
    `CAMERA_HUB_BIND=0.0.0.0:8080`, `CAMERA_HUB_TLS_CERT` and
    `CAMERA_HUB_TLS_KEY`, and `tls/server.crt`/`tls/server.key` to exist;
-   requires the legacy `ustreamer-camera.service` to be active and the staged
-   hub to answer `GET https://127.0.0.1:8081/api/v1/health` (`curl -k`, HTTP
-   fallback for old binaries). If the legacy camera is already inactive and hub
-   is healthy on `:8080`, it reports "already live" and exits 0 (safe retry).
+   requires the staged hub to answer `GET
+   https://127.0.0.1:8081/api/v1/health` (`curl -k`, HTTP fallback for old
+   binaries). For a first cutover the legacy `ustreamer-camera.service` must be
+   active; for a rolling upgrade (legacy inactive) the staged hub must be
+   running on `:8081`. If the legacy camera is already inactive and the hub is
+   healthy on `:8080`, it reports "already live" and exits 0 (safe retry).
    Otherwise it aborts without changing anything.
 2. **Backup** (`0700`): `~/.local/share/camera-hub-backups/<UTC
    timestamp>/` containing `ustreamer-web/` (HTML, `snapshots/index.json`, any
    JPEGs), `units/ustreamer-*.service`, and `state/before.txt` (release, unit
-   active/enabled states, `:8080` listener). TLS files are not copied into the
-   backup; they stay in `~/.local/share/camera-hub/tls/` untouched.
+   active/enabled states, `:8080` listener). For a rolling upgrade it also
+   copies `units/camera-hub.service` into the backup. TLS files are not copied
+   into the backup; they stay in `~/.local/share/camera-hub/tls/` untouched.
 3. **Stop the staged hub**: `systemctl --user stop camera-hub.service` and
    wait until inactive. This happens before legacy units are stopped so the
    staged hub's managed ustreamer child cannot grab `/dev/video0` the moment
@@ -253,10 +274,10 @@ run `cutover --confirm` or `rollback` to leave the split state.
    `systemctl --user disable --now`; unit files stay in
    `~/.config/systemd/user/` for rollback. Verifies all three are inactive and
    disabled.
-5. **Free resources**: confirms no `ustreamer` process remains (`pgrep -x`),
-   waits up to 15 s for port `8080` (`ss`) and (via `fuser`) for
-   `/dev/video0` to have no holders. If anything is still busy, it stops and
-   prints diagnostics; run `rollback` or inspect manually.
+5. **Free resources**: waits up to 15 s for `ustreamer` processes to vanish
+   (`pgrep -x`) and for port `8080` (`ss`) and (via `fuser`) `/dev/video0` to
+   have no holders. If anything is still busy, it stops and prints diagnostics;
+   run `rollback` or inspect manually.
 6. **Promote**: removes `camera-hub.service.d/10-stage-8081.conf`, reloads
    systemd, enables and starts `camera-hub.service` (unit env now binds
    `0.0.0.0:8080` with `CAMERA_HUB_TLS_CERT`/`CAMERA_HUB_TLS_KEY`, serving
