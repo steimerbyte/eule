@@ -27,7 +27,8 @@ pub use camera::{
     PicturesSettings, PtzCapability, PtzProtocol, PtzSettings, PtzSettingsPublic, ScheduleDays,
     ScheduleMode, ScheduleSettings, ShellSettings, StreamingSettings, TelegramSettings,
     TelegramSettingsPublic, TimeRange, TimelapseSettings, UploadService, UploadSettings,
-    UploadSettingsPublic, WebhookBodyType, WebhookSettings, WebhookSettingsPublic,
+    UploadSettingsPublic, VoiceCapability, VoiceOutput, VoiceProtocol, VoiceSettings,
+    VoiceSettingsPublic, VoiceState, WebhookBodyType, WebhookSettings, WebhookSettingsPublic,
 };
 pub use error::CoreError;
 pub use events::{EventRecord, EventType};

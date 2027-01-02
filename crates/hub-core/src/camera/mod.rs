@@ -10,6 +10,7 @@ mod runtime;
 mod schedule;
 mod streaming;
 mod upload;
+mod voice;
 
 pub use actions::{ActionButton, ActionsSettings};
 pub use motion::MotionSettings;
@@ -21,12 +22,13 @@ pub use pictures::{MovieCodec, MovieMode, MoviesSettings, PictureMode, PicturesS
 pub use ptz::{PtzCapability, PtzProtocol, PtzSettings};
 pub use public::{
     CameraPublic, EmailSettingsPublic, NotificationSettingsPublic, PtzSettingsPublic,
-    TelegramSettingsPublic, UploadSettingsPublic, WebhookSettingsPublic,
+    TelegramSettingsPublic, UploadSettingsPublic, VoiceSettingsPublic, WebhookSettingsPublic,
 };
 pub use runtime::{CameraState, CameraUrls};
 pub use schedule::{ScheduleDays, ScheduleMode, ScheduleSettings, TimeRange};
 pub use streaming::{OverlaySettings, StreamingSettings, TimelapseSettings};
 pub use upload::{UploadService, UploadSettings};
+pub use voice::{VoiceCapability, VoiceOutput, VoiceProtocol, VoiceSettings, VoiceState};
 
 use serde::{Deserialize, Serialize};
 
@@ -108,6 +110,9 @@ pub struct CameraConfig {
     pub actions: ActionsSettings,
     /// PTZ detection and control settings.
     pub ptz: PtzSettings,
+    /// Voice output settings.
+    #[serde(default, skip_serializing_if = "VoiceSettings::is_default")]
+    pub voice: VoiceSettings,
 }
 
 impl Default for CameraConfig {
@@ -140,6 +145,7 @@ impl Default for CameraConfig {
             upload: UploadSettings::default(),
             actions: ActionsSettings::default(),
             ptz: PtzSettings::default(),
+            voice: VoiceSettings::default(),
         }
     }
 }
@@ -164,6 +170,7 @@ impl CameraConfig {
         self.upload.validate()?;
         self.actions.validate()?;
         self.ptz.validate()?;
+        self.voice.validate()?;
         Ok(())
     }
 

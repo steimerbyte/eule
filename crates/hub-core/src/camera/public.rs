@@ -8,7 +8,8 @@ use super::{
     ActionsSettings, CameraConfig, CameraState, CameraType, CameraUrls, EmailSettings,
     MotionSettings, MoviesSettings, NotificationSettings, OverlaySettings, PicturesSettings,
     PtzSettings, ScheduleSettings, ShellSettings, StreamingSettings, TelegramSettings,
-    TimelapseSettings, UploadSettings, WebhookBodyType, WebhookSettings,
+    TimelapseSettings, UploadSettings, VoiceOutput, VoiceSettings, WebhookBodyType,
+    WebhookSettings,
 };
 
 /// Public camera DTO returned by the camera endpoints.
@@ -72,6 +73,9 @@ pub struct CameraPublic {
     pub actions: ActionsSettings,
     /// PTZ settings with the password redacted.
     pub ptz: PtzSettingsPublic,
+    /// Voice output settings, or `null` when redacted for guests.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub voice: Option<VoiceSettingsPublic>,
     /// Runtime API URLs.
     pub urls: CameraUrls,
     /// Current runtime state.
@@ -109,6 +113,7 @@ impl CameraPublic {
             upload: UploadSettingsPublic::from_settings(&config.upload),
             actions: config.actions.clone(),
             ptz: PtzSettingsPublic::from(&config.ptz),
+            voice: Some(VoiceSettingsPublic::from(&config.voice)),
             urls,
             state,
         }
@@ -148,6 +153,8 @@ impl CameraPublic {
             username: String::new(),
             password_set: false,
         };
+        self.voice = None;
+        self.state.voice = None;
     }
 }
 
@@ -347,6 +354,22 @@ impl From<&PtzSettings> for PtzSettingsPublic {
             profile_token: settings.profile_token.clone(),
             username: settings.username.clone(),
             password_set: !settings.password.is_empty(),
+        }
+    }
+}
+
+/// Public voice settings (no secrets to redact).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct VoiceSettingsPublic {
+    /// Output target for live voice playback.
+    pub output: VoiceOutput,
+}
+
+impl From<&VoiceSettings> for VoiceSettingsPublic {
+    fn from(settings: &VoiceSettings) -> Self {
+        Self {
+            output: settings.output,
         }
     }
 }

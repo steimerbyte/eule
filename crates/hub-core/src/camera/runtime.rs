@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::API_PREFIX;
-use crate::camera::PtzCapability;
+use crate::camera::{PtzCapability, VoiceState};
 
 /// Runtime state of a camera.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -23,6 +23,9 @@ pub struct CameraState {
     pub last_error: Option<String>,
     /// Runtime PTZ capability and detection result.
     pub ptz: PtzCapability,
+    /// Runtime voice capability and talker state (redacted for guests).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub voice: Option<VoiceState>,
 }
 
 /// Relative API URLs for a camera.
